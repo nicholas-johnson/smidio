@@ -6,6 +6,10 @@ import SmidioSpeech
 @main
 struct SmidioMCP {
     static func main() async {
+        if NativeSpeech.isWorker {
+            await NativeSpeech.runWorker()
+            return
+        }
         let server = MCPServer()
         do {
             try await server.run()
@@ -127,7 +131,8 @@ struct MCPServer {
                 clipID: optionalString(args["clip"]),
                 media: optionalString(args["media"]),
                 model: optionalString(args["model"]),
-                language: optionalString(args["language"])
+                language: optionalString(args["language"]),
+                engine: optionalString(args["engine"])
             )
             return try transcript.json()
         case "clips_add":
@@ -301,13 +306,14 @@ struct MCPServer {
             ),
             tool(
                 "transcript",
-                "Transcribe speech into words with precise timecodes. start and end are timeline seconds; pass start to clips_split at, or to clips_shift for a detached audio clip. in and out are source seconds; pass them to clips_trim or clips_add. timecode and endTimecode are HH:MM:SS:FF at the timeline frame rate, the frame those seconds snap to. Word edges are aligned to about 10 milliseconds. utterances group words into phrases with the same fields. Omit clip and media to transcribe every clip that plays sound, including detached audio. The first call downloads the speech model.",
+                "Transcribe speech into words with precise timecodes. start and end are timeline seconds; pass start to clips_split at, or to clips_shift for a detached audio clip. in and out are source seconds; pass them to clips_trim or clips_add. timecode and endTimecode are HH:MM:SS:FF at the timeline frame rate, the frame those seconds snap to. Word edges are aligned to about 10 milliseconds. utterances group words into phrases with the same fields. Omit clip and media to transcribe every clip that plays sound, including detached audio. engine whisper is the default and downloads a model on the first call. engine native uses Apple Speech on this Mac and asks for Speech Recognition permission the first time.",
                 [
                     "project": stringProp("Absolute path of the project folder."),
                     "clip": stringProp("Transcribe one video, split, or detached audio clip."),
                     "media": stringProp("Transcribe one project file, such as media/clip.mp4. File times when it is not on the timeline."),
-                    "model": stringProp("base, small, tiny, or an openai_whisper-* name. Defaults to base."),
-                    "language": stringProp("Language code such as en. Defaults to automatic detection."),
+                    "model": stringProp("base, small, tiny, or an openai_whisper-* name. Defaults to base. Used by engine whisper."),
+                    "language": stringProp("Language code such as en. Whisper detects the language when this is omitted. Native uses the Mac language, or en-US when you pass en."),
+                    "engine": stringProp("whisper or native. whisper is the default. native uses Apple Speech and keeps the audio on this Mac."),
                 ],
                 ["project"]
             ),

@@ -1,0 +1,26 @@
+{
+  "video" : [
+    {
+      "out" : 1.233333,
+      "in" : 0,
+      "id" : "c1",
+      "media" : "media/clip.mp4"
+    }
+  ],
+  "preset" : "youtube",
+  "splitTransition" : 0.4,
+  "overlay" : [
+
+  ],
+  "splitStart" : 0,
+  "split" : [
+
+  ],
+  "version" : 1,
+  "name" : "project",
+  "layout" : "single",
+  "overlayLanes" : 1,
+  "audio" : [
+
+  ]
+}

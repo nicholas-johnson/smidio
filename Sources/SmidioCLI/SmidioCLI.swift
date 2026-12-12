@@ -7,8 +7,18 @@ extension Preset: ExpressibleByArgument {}
 extension Track: ExpressibleByArgument {}
 extension FrameLayout: ExpressibleByArgument {}
 
-/// Edits a Smidio project folder. Every command prints JSON. A failure prints `{"ok": false, "error": "..."}` and exits 1.
 @main
+struct SmidioMain {
+    static func main() async {
+        if NativeSpeech.isWorker {
+            await NativeSpeech.runWorker()
+            return
+        }
+        await SmidioCLI.main()
+    }
+}
+
+/// Edits a Smidio folder project. Every command prints JSON. A failure prints `{"ok": false, "error": "..."}` and exits 1.
 struct SmidioCLI: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "smidio",
@@ -434,8 +444,11 @@ struct TranscriptCommand: AsyncParsableCommand {
     @Option(help: "base, small, tiny, or an openai_whisper name. Defaults to base.")
     var model: String?
 
-    @Option(help: "Language code, such as en. Defaults to automatic detection.")
+    @Option(help: "Language code, such as en. Whisper detects the language when this is omitted. Native uses the Mac language.")
     var language: String?
+
+    @Option(help: "whisper or native. whisper downloads an on-device model. native uses Apple Speech and asks for Speech Recognition permission the first time.")
+    var engine: String?
 
     func run() async throws {
         await runCommand {
@@ -445,7 +458,8 @@ struct TranscriptCommand: AsyncParsableCommand {
                 clipID: clip,
                 media: media,
                 model: model,
-                language: language
+                language: language,
+                engine: engine
             )
             return try transcript.json()
         }

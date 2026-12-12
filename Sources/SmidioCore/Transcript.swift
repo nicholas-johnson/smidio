@@ -118,12 +118,14 @@ public struct TranscriptUtterance: Equatable, Sendable {
 /// The transcript command's JSON: `fps`, `text`, `words`, and `utterances`.
 public struct Transcript: Equatable, Sendable {
     public var fps: Int
+    public var engine: String
     public var text: String
     public var words: [TranscriptWord]
     public var utterances: [TranscriptUtterance]
 
     public func json() throws -> String {
         let object: [String: Any] = [
+            "engine": engine,
             "fps": fps,
             "ok": true,
             "text": text,
@@ -223,7 +225,8 @@ public enum Transcripts {
     /// Places words onto the clips that play each file, in timeline order.
     public static func assemble(
         timeline: Timeline,
-        parts: [(target: TranscriptTarget, segments: [SpokenSegment])]
+        parts: [(target: TranscriptTarget, segments: [SpokenSegment])],
+        engine: TranscriptEngine = .whisper
     ) -> Transcript {
         let fps = timeline.preset.fps
         var words: [TranscriptWord] = []
@@ -239,7 +242,7 @@ public enum Transcripts {
             return trackRank(lhs.track) < trackRank(rhs.track)
         }
         let text = utterances.map(\.text).joined(separator: " ")
-        return Transcript(fps: fps, text: text, words: words, utterances: utterances)
+        return Transcript(fps: fps, engine: engine.rawValue, text: text, words: words, utterances: utterances)
     }
 
     private static func place(

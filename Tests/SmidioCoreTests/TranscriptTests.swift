@@ -257,6 +257,52 @@ final class TranscriptTests: XCTestCase {
         }
     }
 
+    func testEngineDefaultsToWhisper() throws {
+        XCTAssertEqual(try TranscriptEngine.parse(nil), .whisper)
+        XCTAssertEqual(try TranscriptEngine.parse(" whisper "), .whisper)
+        XCTAssertEqual(try TranscriptEngine.parse("native"), .native)
+        XCTAssertEqual(try TranscriptEngine.parse("apple"), .native)
+        XCTAssertThrowsError(try TranscriptEngine.parse("cloud"))
+    }
+
+    func testLongSpeechIsSplitUnderAMinute() {
+        let ranges = SpeechChunks.ranges(duration: 100)
+        XCTAssertEqual(ranges.count, 3)
+        XCTAssertEqual(ranges[0].start, 0)
+        XCTAssertEqual(ranges[0].end, 45)
+        XCTAssertEqual(ranges[1].start, 43)
+        XCTAssertEqual(ranges[2].end, 100)
+        XCTAssertEqual(SpeechChunks.ranges(duration: 20).count, 1)
+    }
+
+    func testOverlappingChunksKeepTheWordWhereItStarts() {
+        let merged = SpeechChunks.merge([
+            (0, [SpokenWord(text: "alpha", start: 40, end: 44, confidence: 1)]),
+            (43, [
+                SpokenWord(text: "alpha", start: 0, end: 1, confidence: 0.4),
+                SpokenWord(text: "bravo", start: 5, end: 6, confidence: 1),
+            ]),
+        ])
+        XCTAssertEqual(merged.map(\.text), ["alpha", "bravo"])
+        XCTAssertEqual(merged[0].start, 40)
+        XCTAssertEqual(merged[1].start, 48)
+    }
+
+    func testSpeechResultFileRoundTrip() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("smidio-speech-result.json")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let segments = [
+            SpokenSegment(words: [SpokenWord(text: "hello", start: 1, end: 2, confidence: 1)]),
+        ]
+        try SpeechResultFile.write(segments: segments, to: url)
+        let read = try SpeechResultFile.read(from: url)
+        XCTAssertEqual(read, segments)
+        try SpeechResultFile.writeFailure("Speech recognition is turned off for Smidio.", to: url)
+        XCTAssertThrowsError(try SpeechResultFile.read(from: url)) { error in
+            XCTAssertTrue(String(describing: error).contains("turned off"))
+        }
+    }
+
     private func tone(rate: Double, pieces: [(Double, Bool)]) -> [Float] {
         var samples: [Float] = []
         var phase = 0.0

@@ -11,8 +11,10 @@ public enum TranscriptService {
         clipID: String?,
         media: String?,
         model: String?,
-        language: String?
+        language: String?,
+        engine: String? = nil
     ) async throws -> Transcript {
+        let selected = try TranscriptEngine.parse(engine)
         let targets = try Transcripts.targets(in: project.timeline, clipID: clipID, media: media)
         let modelName = Transcripts.modelName(model)
         let languageCode = language?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -34,17 +36,22 @@ public enum TranscriptService {
             case .video:
                 break
             }
-            let segments = try await SpeechEngine.shared.transcribe(
-                url: url,
-                model: modelName,
-                language: spokenLanguage
-            )
+            let segments: [SpokenSegment]
+            if selected == .native {
+                segments = try await NativeSpeech.transcribe(url: url, language: spokenLanguage)
+            } else {
+                segments = try await SpeechEngine.shared.transcribe(
+                    url: url,
+                    model: modelName,
+                    language: spokenLanguage
+                )
+            }
             parts.append((target, segments))
         }
         if parts.isEmpty, silent == targets.count {
             throw SmidioError.io("Those clips have no audio to transcribe.")
         }
-        return Transcripts.assemble(timeline: project.timeline, parts: parts)
+        return Transcripts.assemble(timeline: project.timeline, parts: parts, engine: selected)
     }
 }
 
@@ -77,7 +84,7 @@ private actor SpeechEngine {
             throw SmidioError.io("Transcription failed: \(error.localizedDescription)")
         }
         let spoken = try segments(from: results)
-        let samples = try Self.samples(from: audio)
+        let samples = try SpeechSamples.load(from: audio)
         return SpeechEdges.refine(segments: spoken, samples: samples.buffer, sampleRate: samples.rate)
     }
 
@@ -147,7 +154,10 @@ private actor SpeechEngine {
         return spoken
     }
 
-    private static func samples(from url: URL) throws -> (buffer: [Float], rate: Double) {
+}
+
+enum SpeechSamples {
+    static func load(from url: URL) throws -> (buffer: [Float], rate: Double) {
         let file = try AVAudioFile(forReading: url)
         let format = file.processingFormat
         let frames = AVAudioFrameCount(file.length)
