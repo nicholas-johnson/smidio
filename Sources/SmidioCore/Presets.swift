@@ -8,16 +8,19 @@ public enum Fit: String, Sendable, Equatable {
     case fill
 }
 
+/// `landscape` when the preset frame is wider than it is tall.
 public enum Orientation: String, Codable, Sendable, Equatable {
     case landscape
     case portrait
 }
 
+/// Output frame. Every preset is 30 fps. YouTube letterboxes a 1920×1080 frame. Shorts and TikTok crop into 1080×1920.
 public enum Preset: String, Codable, CaseIterable, Sendable, Equatable {
     case youtube
     case shorts
     case tiktok
 
+    /// Render size in pixels.
     public var pixelSize: CGSize {
         switch self {
         case .youtube:
@@ -27,6 +30,7 @@ public enum Preset: String, Codable, CaseIterable, Sendable, Equatable {
         }
     }
 
+    /// Frame rate edits snap to.
     public var fps: Int { 30 }
 
     public var orientation: Orientation {

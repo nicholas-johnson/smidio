@@ -1,6 +1,7 @@
 import AVFoundation
 import Foundation
 
+/// Extracts a playable audio file from a video so the speech engine never opens the picture.
 public enum AudioExtract {
     /// Writes the asset's audio as an m4a the speech engine can open. Video containers stay closed.
     public static func writeM4A(from source: URL, to destination: URL) async throws {

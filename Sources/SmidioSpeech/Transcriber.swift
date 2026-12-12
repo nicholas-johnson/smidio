@@ -3,7 +3,9 @@ import Foundation
 import SmidioCore
 import WhisperKit
 
+/// Transcribes a project's speech with WhisperKit and returns words placed on the timeline.
 public enum TranscriptService {
+    /// Transcribes the requested clip or file. The first call for a model downloads it. Silent videos are skipped.
     public static func transcribe(
         project: Project,
         clipID: String?,

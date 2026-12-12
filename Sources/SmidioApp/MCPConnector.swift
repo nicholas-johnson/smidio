@@ -1,6 +1,7 @@
 import Foundation
 import SmidioCore
 
+/// Builds `smidio-mcp` from the package when the app is opened from it, then asks `ClientConnect` to write the client's config.
 enum MCPConnector {
     static func connect(_ client: AssistantClient) async throws -> URL {
         let launch = try await resolveLaunch()

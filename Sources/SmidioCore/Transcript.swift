@@ -24,6 +24,7 @@ public struct SpokenSegment: Equatable, Sendable {
     }
 }
 
+/// Which file to transcribe, and where its words should land.
 public struct TranscriptTarget: Equatable, Sendable {
     public var media: String
     /// When set, only this clip is placed. Otherwise every clip that uses `media` is placed.
@@ -49,6 +50,7 @@ public struct TranscriptTarget: Equatable, Sendable {
     }
 }
 
+/// A word placed on the timeline, or on the file when the media is not in the cut.
 public struct TranscriptWord: Equatable, Sendable {
     public var text: String
     public var media: String
@@ -83,6 +85,7 @@ public struct TranscriptWord: Equatable, Sendable {
     }
 }
 
+/// Words grouped into one phrase. A gap over 0.35 seconds, or a change of clip, starts a new phrase.
 public struct TranscriptUtterance: Equatable, Sendable {
     public var text: String
     public var media: String
@@ -112,6 +115,7 @@ public struct TranscriptUtterance: Equatable, Sendable {
     }
 }
 
+/// The transcript command's JSON: `fps`, `text`, `words`, and `utterances`.
 public struct Transcript: Equatable, Sendable {
     public var fps: Int
     public var text: String
@@ -149,6 +153,7 @@ public struct Transcript: Equatable, Sendable {
     }
 }
 
+/// Turns recognizer output into timeline words. `start` is a timeline second when a clip is set, and a file second when it is not. `in` and `out` are always source seconds.
 public enum Transcripts {
     public static let defaultModel = "base"
 
@@ -160,6 +165,7 @@ public enum Transcripts {
         return "openai_whisper-\(trimmed)"
     }
 
+    /// `HH:MM:SS:FF` at `fps`. The frame is the one `Timebase` snaps `seconds` to.
     public static func timecode(_ seconds: Double, fps: Int) -> String {
         let fps = max(fps, 1)
         let frames = max(0, Timebase.frames(seconds, fps: fps))
@@ -171,6 +177,7 @@ public enum Transcripts {
         return String(format: "%02d:%02d:%02d:%02d", hours, minutes, secondsPart, fractional)
     }
 
+    /// Files to send to the recognizer. Pass a clip or a media path, not both. With neither, every file that plays sound is included.
     public static func targets(in timeline: Timeline, clipID: String?, media: String?) throws -> [TranscriptTarget] {
         if clipID != nil, media != nil {
             throw SmidioError.io("Pass a clip or a media file, not both.")
@@ -213,6 +220,7 @@ public enum Transcripts {
         return seen.map { TranscriptTarget(media: $0, clipID: nil, sourceOnly: false) }
     }
 
+    /// Places words onto the clips that play each file, in timeline order.
     public static func assemble(
         timeline: Timeline,
         parts: [(target: TranscriptTarget, segments: [SpokenSegment])]

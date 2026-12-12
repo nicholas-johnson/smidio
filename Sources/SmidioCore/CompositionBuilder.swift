@@ -2,6 +2,7 @@ import AVFoundation
 import CoreGraphics
 import Foundation
 
+/// An image drawn for a stretch of the composition. `base` is a still on a picture lane. `overlay` is an overlay clip.
 public struct StillPlacement: Sendable {
     public enum Role: String, Sendable {
         case base
@@ -12,9 +13,12 @@ public struct StillPlacement: Sendable {
     public var url: URL
     public var start: Double
     public var duration: Double
+    /// Where the still sits when it first appears. Draw with `rect(at:)` to follow a split pane as it moves.
     public var rect: NormalizedRect
     public var role: Role
     public var lane: Int
+    /// The still's path while its split pane slides in or out. Empty when it stays put.
+    public var keyframes: [RectKeyframe]
 
     public init(
         id: String,
@@ -23,7 +27,8 @@ public struct StillPlacement: Sendable {
         duration: Double,
         rect: NormalizedRect,
         role: Role,
-        lane: Int = 0
+        lane: Int = 0,
+        keyframes: [RectKeyframe] = []
     ) {
         self.id = id
         self.url = url
@@ -32,6 +37,7 @@ public struct StillPlacement: Sendable {
         self.rect = rect
         self.role = role
         self.lane = lane
+        self.keyframes = keyframes
     }
 
     public func contains(_ time: Double) -> Bool {
@@ -39,6 +45,7 @@ public struct StillPlacement: Sendable {
     }
 }
 
+/// An `AVMutableComposition` plus the stills that have to be drawn on top. Playback, export, and screenshots all start here.
 public struct CompositionBuild {
     public var composition: AVMutableComposition
     public var videoComposition: AVMutableVideoComposition
@@ -46,13 +53,14 @@ public struct CompositionBuild {
     public var duration: Double
 }
 
+/// Builds the active timeline into an AVFoundation composition at the preset's pixel size.
 public enum CompositionBuilder {
+    /// Assembles the active timeline. Still images are returned in `stills` for the caller to draw.
     public static func build(_ project: Project) async throws -> CompositionBuild {
         let timeline = project.timeline
         let fps = timeline.preset.fps
         let canvas = timeline.preset.pixelSize
-        let panes = Geometry.panes(layout: timeline.layout, canvas: canvas)
-        let plans = panePlans(timeline: timeline, panes: panes, canvas: canvas)
+        let plans = panePlans(timeline: timeline)
         let overlayFrames = timeline.overlay.map { Timebase.frames($0.start + $0.duration, fps: fps) }.max() ?? 0
 
         var loaded: [String: LoadedVideo] = [:]
@@ -93,22 +101,14 @@ public enum CompositionBuilder {
         let covered = paneFrames.max() ?? 0
         let totalFrames = max(covered, overlayFrames, audioEndFrame(timeline.audio, fps: fps))
         guard totalFrames > 0 else { throw SmidioError.emptyTimeline }
-        if totalFrames > covered {
+        // Black wherever no picture lane plays: before a late split lane, or under an overlay or sound that runs on.
+        let gaps = uncovered(slices, total: totalFrames)
+        if !gaps.isEmpty {
             if blank == nil {
                 blank = try await PlaceholderMovie.load()
             }
-            guard let blank else { throw SmidioError.io("Missing blank media for the timeline tail.") }
-            let host = slices.last { $0.start + $0.length == covered }
-            try appendTail(
-                from: covered,
-                to: totalFrames,
-                fps: fps,
-                viewport: host?.viewport ?? CGRect(origin: .zero, size: canvas),
-                track: host?.track,
-                composition: composition,
-                blank: blank,
-                slices: &slices
-            )
+            guard let blank else { throw SmidioError.io("Missing blank media for the timeline.") }
+            try fill(gaps, fps: fps, composition: composition, blank: blank, slices: &slices)
         }
 
         for clip in timeline.overlay.sorted(by: { $0.lane < $1.lane }) {
@@ -134,7 +134,7 @@ public enum CompositionBuilder {
         let videoComposition = AVMutableVideoComposition()
         videoComposition.renderSize = canvas
         videoComposition.frameDuration = CMTime(value: 1, timescale: CMTimeScale(fps))
-        videoComposition.instructions = try instructions(slices: slices, total: totalFrames, fps: fps)
+        videoComposition.instructions = try instructions(slices: slices, total: totalFrames, timeline: timeline)
 
         return CompositionBuild(
             composition: composition,
@@ -146,8 +146,9 @@ public enum CompositionBuilder {
 
     private struct PanePlan {
         var clips: [VideoClip]
-        var normalized: NormalizedRect
-        var viewport: CGRect
+        var pane: Pane
+        /// The lane's first frame on the timeline.
+        var offset: Int
     }
 
     private struct Slice {
@@ -157,7 +158,8 @@ public enum CompositionBuilder {
         var naturalSize: CGSize
         var preferred: CGAffineTransform
         var fit: Fit
-        var viewport: CGRect
+        /// The pane the slice is drawn in, which moves while the split slides. Nil fills the frame.
+        var pane: Pane?
     }
 
     private struct LoadedVideo {
@@ -171,27 +173,11 @@ public enum CompositionBuilder {
 
     private typealias Blank = (asset: AVURLAsset, video: AVAssetTrack, audio: AVAssetTrack, duration: CMTime)
 
-    private static func panePlans(
-        timeline: Timeline,
-        panes: (primary: NormalizedRect, secondary: NormalizedRect?),
-        canvas: CGSize
-    ) -> [PanePlan] {
-        // Video composition instructions use a top-left origin. Still layers do not.
-        var plans = [
-            PanePlan(
-                clips: timeline.video,
-                normalized: panes.primary,
-                viewport: Geometry.pixelRect(panes.primary, in: canvas, flipped: true)
-            ),
-        ]
-        if timeline.layout == .split, let secondary = panes.secondary {
-            plans.append(
-                PanePlan(
-                    clips: timeline.split,
-                    normalized: secondary,
-                    viewport: Geometry.pixelRect(secondary, in: canvas, flipped: true)
-                )
-            )
+    private static func panePlans(timeline: Timeline) -> [PanePlan] {
+        var plans = [PanePlan(clips: timeline.video, pane: .primary, offset: 0)]
+        if timeline.layout == .split {
+            let offset = max(0, Timebase.frames(timeline.splitStart, fps: timeline.preset.fps))
+            plans.append(PanePlan(clips: timeline.split, pane: .secondary, offset: offset))
         }
         return plans
     }
@@ -207,7 +193,7 @@ public enum CompositionBuilder {
         stills: inout [StillPlacement]
     ) async throws -> Int {
         let fps = timeline.preset.fps
-        let placements = placements(for: plan.clips, fps: fps)
+        let placements = placements(for: plan.clips, fps: fps, from: plan.offset)
         guard !placements.isEmpty else { return 0 }
         let paneNeedsAudio = placements.contains { placement in
             placement.clip.attached
@@ -249,8 +235,16 @@ public enum CompositionBuilder {
                         url: url,
                         start: Timebase.seconds(placement.startFrame, fps: fps),
                         duration: Timebase.seconds(placement.length, fps: fps),
-                        rect: plan.normalized,
-                        role: .base
+                        rect: timeline.paneRect(
+                            plan.pane,
+                            progress: timeline.splitProgress(atFrame: placement.startFrame)
+                        ),
+                        role: .base,
+                        keyframes: timeline.paneKeyframes(
+                            plan.pane,
+                            from: placement.startFrame,
+                            to: placement.startFrame + placement.length
+                        )
                     )
                 )
                 slices.append(
@@ -261,7 +255,7 @@ public enum CompositionBuilder {
                         naturalSize: CGSize(width: 64, height: 64),
                         preferred: .identity,
                         fit: .fill,
-                        viewport: plan.viewport
+                        pane: plan.pane
                     )
                 )
             } else {
@@ -333,7 +327,7 @@ public enum CompositionBuilder {
                         naturalSize: source.naturalSize,
                         preferred: source.preferredTransform,
                         fit: timeline.preset.fit,
-                        viewport: plan.viewport
+                        pane: plan.pane
                     )
                 )
             }
@@ -341,49 +335,59 @@ public enum CompositionBuilder {
         return placements.last.map { $0.startFrame + $0.length } ?? 0
     }
 
-    private static func appendTail(
-        from: Int,
-        to: Int,
+    /// Frame ranges below `total` that no slice covers, in order.
+    private static func uncovered(_ slices: [Slice], total: Int) -> [Range<Int>] {
+        var gaps: [Range<Int>] = []
+        var cursor = 0
+        for slice in slices.sorted(by: { $0.start < $1.start }) {
+            guard cursor < total else { break }
+            if slice.start > cursor {
+                gaps.append(cursor..<min(slice.start, total))
+            }
+            cursor = max(cursor, slice.start + slice.length)
+        }
+        if cursor < total {
+            gaps.append(cursor..<total)
+        }
+        return gaps
+    }
+
+    /// Puts blank video on a track of its own for each gap, so the composition has picture from start to end.
+    private static func fill(
+        _ gaps: [Range<Int>],
         fps: Int,
-        viewport: CGRect,
-        track existing: AVMutableCompositionTrack?,
         composition: AVMutableComposition,
         blank: Blank,
         slices: inout [Slice]
     ) throws {
-        guard to > from else { return }
-        let track: AVMutableCompositionTrack
-        if let existing {
-            track = existing
-        } else if let created = composition.addMutableTrack(
+        guard let track = composition.addMutableTrack(
             withMediaType: .video,
             preferredTrackID: kCMPersistentTrackID_Invalid
-        ) {
-            track = created
-        } else {
+        ) else {
             throw SmidioError.io("Could not create a video track.")
         }
-        let start = existing == nil ? 0 : from
-        let length = to - start
-        try insertBlank(
-            at: start,
-            length: length,
-            fps: fps,
-            videoTrack: track,
-            audioTrack: nil,
-            blank: blank
-        )
-        slices.append(
-            Slice(
-                start: start,
-                length: length,
-                track: track,
-                naturalSize: CGSize(width: 64, height: 64),
-                preferred: .identity,
-                fit: .fill,
-                viewport: existing == nil ? CGRect(origin: .zero, size: viewport.size) : viewport
+        // Earliest first: inserting ahead of existing media would push it later.
+        for gap in gaps.sorted(by: { $0.lowerBound < $1.lowerBound }) where !gap.isEmpty {
+            try insertBlank(
+                at: gap.lowerBound,
+                length: gap.count,
+                fps: fps,
+                videoTrack: track,
+                audioTrack: nil,
+                blank: blank
             )
-        )
+            slices.append(
+                Slice(
+                    start: gap.lowerBound,
+                    length: gap.count,
+                    track: track,
+                    naturalSize: CGSize(width: 64, height: 64),
+                    preferred: .identity,
+                    fit: .fill,
+                    pane: nil
+                )
+            )
+        }
     }
 
     private struct Placement {
@@ -439,8 +443,8 @@ public enum CompositionBuilder {
         }
     }
 
-    private static func placements(for clips: [VideoClip], fps: Int) -> [Placement] {
-        var frame = 0
+    private static func placements(for clips: [VideoClip], fps: Int, from first: Int = 0) -> [Placement] {
+        var frame = first
         var result: [Placement] = []
         for clip in clips {
             let length = max(0, Timebase.frames(clip.sourceOut, fps: fps) - Timebase.frames(clip.sourceIn, fps: fps))
@@ -512,11 +516,60 @@ public enum CompositionBuilder {
         audioTrack.scaleTimeRange(CMTimeRange(start: at, duration: blank.duration), toDuration: cm(length, fps: fps))
     }
 
-    private static func instructions(slices: [Slice], total: Int, fps: Int) throws -> [AVMutableVideoCompositionInstruction] {
+    /// Where a slice is drawn for a given amount of split.
+    private struct Pose {
+        var transform: CGAffineTransform
+        /// The part of the source that stays visible, in source pixels.
+        var crop: CGRect
+        /// False when the whole source already sits inside its pane.
+        var isCropped: Bool
+    }
+
+    private static func pose(_ slice: Slice, progress: Double, timeline: Timeline) -> Pose {
+        let canvas = timeline.preset.pixelSize
+        // Video composition instructions use a top-left origin. Still layers do not.
+        let viewport = slice.pane.map { pane in
+            Geometry.pixelRect(timeline.paneRect(pane, progress: progress), in: canvas, flipped: true)
+        } ?? CGRect(origin: .zero, size: canvas)
+        let transform = VideoFit.transform(
+            naturalSize: slice.naturalSize,
+            preferred: slice.preferred,
+            renderSize: viewport.size,
+            viewport: viewport,
+            mode: slice.fit
+        )
+        let source = CGRect(origin: .zero, size: slice.naturalSize)
+        let whole = Pose(transform: transform, crop: source, isCropped: false)
+        // A picture that fills its pane spills past it. Trim the spill so it stays off the other pane.
+        if viewport.insetBy(dx: -0.5, dy: -0.5).contains(source.applying(transform)) {
+            return whole
+        }
+        let visible = viewport.applying(transform.inverted()).intersection(source)
+        guard !visible.isNull, visible.width > 0, visible.height > 0 else { return whole }
+        return Pose(transform: transform, crop: visible, isCropped: true)
+    }
+
+    private static func instructions(
+        slices: [Slice],
+        total: Int,
+        timeline: Timeline
+    ) throws -> [AVMutableVideoCompositionInstruction] {
+        let fps = timeline.preset.fps
+        let window = timeline.splitWindow
+        let transitions = window?.transitions ?? []
         var points: Set<Int> = [0, total]
         for slice in slices {
             points.insert(max(0, slice.start))
             points.insert(min(total, slice.start + slice.length))
+        }
+        if let window {
+            // Cut where the panes start and stop moving, so each instruction is either still or all motion.
+            points.insert(window.start)
+            points.insert(window.end)
+            for range in transitions {
+                points.insert(range.lowerBound)
+                points.insert(range.upperBound)
+            }
         }
         let ordered = points.filter { $0 >= 0 && $0 <= total }.sorted()
         var result: [AVMutableVideoCompositionInstruction] = []
@@ -535,16 +588,36 @@ public enum CompositionBuilder {
             instruction.timeRange = CMTimeRange(start: cm(start, fps: fps), duration: cm(end - start, fps: fps))
             instruction.backgroundColor = CGColor(red: 0, green: 0, blue: 0, alpha: 1)
             instruction.enablePostProcessing = true
+            let moving = transitions.contains { $0.lowerBound <= start && end <= $0.upperBound }
             instruction.layerInstructions = active.map { slice in
                 let layer = AVMutableVideoCompositionLayerInstruction(assetTrack: slice.track)
-                let transform = VideoFit.transform(
-                    naturalSize: slice.naturalSize,
-                    preferred: slice.preferred,
-                    renderSize: slice.viewport.size,
-                    viewport: slice.viewport,
-                    mode: slice.fit
-                )
-                layer.setTransform(transform, at: cm(start, fps: fps))
+                let poses = ((moving && slice.pane != nil) ? Array(start...end) : [start]).map { frame in
+                    pose(slice, progress: window?.progress(atFrame: Double(frame)) ?? 0, timeline: timeline)
+                }
+                guard poses.count > 1 else {
+                    layer.setTransform(poses[0].transform, at: cm(start, fps: fps))
+                    if poses[0].isCropped {
+                        layer.setCropRectangle(poses[0].crop, at: cm(start, fps: fps))
+                    }
+                    return layer
+                }
+                // A ramp is linear. One ramp per frame follows the eased curve.
+                let cropped = poses.contains { $0.isCropped }
+                for step in 0..<(poses.count - 1) {
+                    let range = CMTimeRange(start: cm(start + step, fps: fps), duration: cm(1, fps: fps))
+                    layer.setTransformRamp(
+                        fromStart: poses[step].transform,
+                        toEnd: poses[step + 1].transform,
+                        timeRange: range
+                    )
+                    if cropped {
+                        layer.setCropRectangleRamp(
+                            fromStartCropRectangle: poses[step].crop,
+                            toEndCropRectangle: poses[step + 1].crop,
+                            timeRange: range
+                        )
+                    }
+                }
                 return layer
             }
             result.append(instruction)

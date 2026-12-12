@@ -1,5 +1,6 @@
 import Foundation
 
+/// A desktop client that can launch `smidio-mcp`. Claude and Cursor store JSON. Grok and ChatGPT store TOML.
 public enum AssistantClient: String, CaseIterable, Identifiable, Sendable {
     case claude
     case grok
@@ -25,6 +26,7 @@ public enum AssistantClient: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
+/// The executable and arguments a client uses to start the Smidio MCP server.
 public struct MCPLaunch: Equatable, Sendable {
     public var command: String
     public var args: [String]
@@ -35,9 +37,11 @@ public struct MCPLaunch: Equatable, Sendable {
     }
 }
 
+/// Writes the `smidio` MCP server into a client's config. Every other setting in the file stays.
 public enum ClientConnect {
     public static let serverName = "smidio"
 
+    /// The config file for a client, under `home`.
     public static func configFile(for client: AssistantClient, home: URL) -> URL {
         switch client {
         case .claude:
@@ -81,6 +85,7 @@ public enum ClientConnect {
         return url
     }
 
+    /// Whether the config already names the `smidio` server.
     public static func isInstalled(_ client: AssistantClient, home: URL) -> Bool {
         let url = configFile(for: client, home: home)
         guard let text = try? String(contentsOf: url, encoding: .utf8) else { return false }

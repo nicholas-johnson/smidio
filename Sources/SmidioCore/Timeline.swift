@@ -1,5 +1,6 @@
 import Foundation
 
+/// Where a clip lives. `video` and `split` are ordered picture lanes. `overlay` is an image with its own start. `audio` is sound pulled off a picture clip.
 public enum Track: String, Codable, Sendable, Equatable {
     case video
     case split
@@ -7,8 +8,10 @@ public enum Track: String, Codable, Sendable, Equatable {
     case audio
 }
 
+/// A clip on the video or split lane. `sourceIn` and `sourceOut` are seconds in the media file. The clip's timeline start is the sum of the clips before it.
 public struct VideoClip: Codable, Equatable, Identifiable, Sendable {
     public var id: String
+    /// Project-relative path, such as `media/clip.mp4`.
     public var media: String
     public var sourceIn: Double
     public var sourceOut: Double
@@ -52,6 +55,7 @@ public struct VideoClip: Codable, Equatable, Identifiable, Sendable {
     }
 }
 
+/// Sound detached from a picture clip. `start` is the timeline time where it begins. `sourceIn` and `sourceOut` are seconds in the media file.
 public struct AudioClip: Codable, Equatable, Identifiable, Sendable {
     public var id: String
     public var media: String
@@ -76,6 +80,7 @@ public struct AudioClip: Codable, Equatable, Identifiable, Sendable {
     }
 }
 
+/// An image drawn over the frame. `start` and `duration` are timeline seconds. `x`, `y`, `width`, and `height` are fractions of the frame, origin at the top left.
 public struct OverlayClip: Codable, Equatable, Identifiable, Sendable {
     public var id: String
     public var media: String
@@ -145,6 +150,7 @@ public struct OverlayClip: Codable, Equatable, Identifiable, Sendable {
     }
 }
 
+/// Where a clip sits after the picture lanes are packed. `start` and `end` are timeline seconds.
 public struct ClipSpan: Codable, Equatable, Identifiable, Sendable {
     public var id: String
     public var track: Track
@@ -161,7 +167,9 @@ public struct ClipSpan: Codable, Equatable, Identifiable, Sendable {
     }
 }
 
+/// One cut. Picture lanes are ordered lists. Overlay and audio clips carry their own start times. Version 1 is the only readable version.
 public struct Timeline: Codable, Equatable, Sendable {
+    /// Overlay lanes a timeline will hold. Lane numbers are 0 ..< this value.
     public static let maxOverlayLanes = 8
 
     public var version: Int
@@ -170,6 +178,10 @@ public struct Timeline: Codable, Equatable, Sendable {
     public var layout: FrameLayout
     public var video: [VideoClip]
     public var split: [VideoClip]
+    /// When the split lane begins, in seconds. The screen is split exactly while that lane has clips.
+    public var splitStart: Double
+    /// How long the second pane takes to slide in, and to slide out, in seconds. Zero is a cut.
+    public var splitTransition: Double
     public var overlay: [OverlayClip]
     public var audio: [AudioClip]
     public var overlayLanes: Int
@@ -181,6 +193,8 @@ public struct Timeline: Codable, Equatable, Sendable {
         layout: FrameLayout = .single,
         video: [VideoClip] = [],
         split: [VideoClip] = [],
+        splitStart: Double = 0,
+        splitTransition: Double = Timeline.defaultSplitTransition,
         overlay: [OverlayClip] = [],
         audio: [AudioClip] = [],
         overlayLanes: Int = 1
@@ -191,17 +205,22 @@ public struct Timeline: Codable, Equatable, Sendable {
         self.layout = layout
         self.video = video
         self.split = split
+        self.splitStart = splitStart
+        self.splitTransition = splitTransition
         self.overlay = overlay
         self.audio = audio
         let used = (overlay.map(\.lane).max() ?? -1) + 1
         self.overlayLanes = max(1, overlayLanes, used)
     }
 
+    /// Timeline ranges for every clip. Picture lanes are packed with no gaps: the video lane from time 0, the split lane from `splitStart`.
     public func spans() -> [ClipSpan] {
         let fps = preset.fps
         var result: [ClipSpan] = []
         result.append(contentsOf: laneSpans(video, track: .video, fps: fps))
-        result.append(contentsOf: laneSpans(split, track: .split, fps: fps))
+        result.append(
+            contentsOf: laneSpans(split, track: .split, fps: fps, from: max(0, Timebase.frames(splitStart, fps: fps)))
+        )
         for clip in audio {
             let startFrame = Timebase.frames(clip.start, fps: fps)
             let length = max(0, Timebase.frames(clip.sourceOut, fps: fps) - Timebase.frames(clip.sourceIn, fps: fps))
@@ -230,6 +249,7 @@ public struct Timeline: Codable, Equatable, Sendable {
         return result
     }
 
+    /// Latest end among the video lane, the split lane when the layout is split, detached audio, and overlays.
     public var duration: Double {
         let fps = preset.fps
         let placed = spans()
@@ -240,8 +260,8 @@ public struct Timeline: Codable, Equatable, Sendable {
         return max(videoEnd, splitEnd, audioEnd, overlayEnd)
     }
 
-    private func laneSpans(_ clips: [VideoClip], track: Track, fps: Int) -> [ClipSpan] {
-        var frame = 0
+    private func laneSpans(_ clips: [VideoClip], track: Track, fps: Int, from first: Int = 0) -> [ClipSpan] {
+        var frame = first
         var result: [ClipSpan] = []
         for clip in clips {
             let length = max(0, Timebase.frames(clip.sourceOut, fps: fps) - Timebase.frames(clip.sourceIn, fps: fps))
@@ -271,6 +291,8 @@ public struct Timeline: Codable, Equatable, Sendable {
         case layout
         case video
         case split
+        case splitStart
+        case splitTransition
         case overlay
         case audio
         case overlayLanes
@@ -284,6 +306,13 @@ public struct Timeline: Codable, Equatable, Sendable {
         layout = try container.decodeIfPresent(FrameLayout.self, forKey: .layout) ?? .single
         video = try container.decodeIfPresent([VideoClip].self, forKey: .video) ?? []
         split = try container.decodeIfPresent([VideoClip].self, forKey: .split) ?? []
+        let storedStart = try container.decodeIfPresent(Double.self, forKey: .splitStart) ?? 0
+        splitStart = storedStart.isFinite ? max(0, storedStart) : 0
+        let storedTransition = try container.decodeIfPresent(Double.self, forKey: .splitTransition)
+            ?? Timeline.defaultSplitTransition
+        splitTransition = storedTransition.isFinite
+            ? min(max(0, storedTransition), Timeline.maxSplitTransition)
+            : Timeline.defaultSplitTransition
         overlay = try container.decodeIfPresent([OverlayClip].self, forKey: .overlay) ?? []
         audio = try container.decodeIfPresent([AudioClip].self, forKey: .audio) ?? []
         let cap = Timeline.maxOverlayLanes
@@ -303,12 +332,15 @@ public struct Timeline: Codable, Equatable, Sendable {
         try container.encode(layout, forKey: .layout)
         try container.encode(video, forKey: .video)
         try container.encode(split, forKey: .split)
+        try container.encode(splitStart, forKey: .splitStart)
+        try container.encode(splitTransition, forKey: .splitTransition)
         try container.encode(overlay, forKey: .overlay)
         try container.encode(audio, forKey: .audio)
         try container.encode(overlayLanes, forKey: .overlayLanes)
     }
 }
 
+/// Name, preset, layout, orientation, and duration. This is the `timelines` array on command output.
 public struct TimelineSummary: Codable, Equatable, Sendable {
     public var name: String
     public var preset: Preset
@@ -325,6 +357,7 @@ public struct TimelineSummary: Codable, Equatable, Sendable {
     }
 }
 
+/// Pretty-printed timeline JSON. `decode` accepts version 1 only.
 public enum TimelineJSON {
     public static func encoder() -> JSONEncoder {
         let encoder = JSONEncoder()
@@ -350,6 +383,7 @@ public enum TimelineJSON {
     }
 }
 
+/// The JSON object `smidio` and the MCP tools print after an edit. Failures are `{"ok": false, "error": "..."}`.
 public enum JSONResult {
     public static func success(
         project: Project,
@@ -371,6 +405,8 @@ public enum JSONResult {
             "layout": timeline.layout.rawValue,
             "orientation": timeline.preset.orientation.rawValue,
             "duration": timeline.duration,
+            "splitStart": timeline.splitStart,
+            "splitTransition": timeline.splitTransition,
             "timelines": summaries,
             "timeline": timelineObject,
             "spans": spans,

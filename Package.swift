@@ -58,5 +58,23 @@ let package = Package(
             path: "Tests/SmidioCoreTests",
             swiftSettings: [.swiftLanguageMode(.v5)]
         ),
+        .testTarget(
+            name: "SmidioAppTests",
+            dependencies: ["SmidioApp", "SmidioCore"],
+            path: "Tests/SmidioAppTests",
+            swiftSettings: [.swiftLanguageMode(.v5)]
+        ),
+        .testTarget(
+            name: "SmidioCLITests",
+            dependencies: ["smidio"],
+            path: "Tests/SmidioCLITests",
+            swiftSettings: [.swiftLanguageMode(.v5)]
+        ),
+        .testTarget(
+            name: "SmidioMCPTests",
+            dependencies: ["smidio-mcp", "SmidioCore"],
+            path: "Tests/SmidioMCPTests",
+            swiftSettings: [.swiftLanguageMode(.v5)]
+        ),
     ]
 )

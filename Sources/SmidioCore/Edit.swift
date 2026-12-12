@@ -1,15 +1,19 @@
 import Foundation
 
+/// What a project-relative path points at. `duration` is the file length in seconds.
 public enum MediaKind: Equatable, Sendable {
     case video(duration: Double, hasAudio: Bool)
     case image(width: Int, height: Int)
 }
 
+/// Resolves a `media/...` path to a video file or an image. `DiskMediaCatalog` reads the project folder.
 public protocol MediaCatalog: Sendable {
     func kind(of relativePath: String) async throws -> MediaKind
 }
 
+/// One change to a timeline. Picture lanes pack from the left. Overlay and audio clips carry a start time. Every time snaps to the preset frame grid.
 public enum Edit: Sendable {
+    /// Insert a file that already lives under `media/`. `index` is the picture-lane position, or the overlay lane when `track` is `.overlay`. `start` is the overlay's timeline start.
     case add(
         track: Track,
         media: String,
@@ -19,20 +23,33 @@ public enum Edit: Sendable {
         index: Int?,
         start: Double?
     )
+    /// Append an empty overlay lane, up to `Timeline.maxOverlayLanes`.
     case addOverlayLane
+    /// Remove an empty overlay lane and shift higher lanes down. Lane 0 stays when it is the only one.
     case removeOverlayLane(Int)
+    /// Change a picture or audio source range. For an overlay, `duration` is required and the source points are ignored.
     case trim(id: String, sourceIn: Double?, sourceOut: Double?, duration: Double?)
     /// Moves an overlay or detached audio. When `duration` is set, the clip is resized. When `lane` is set, an overlay moves to that track.
     case shift(id: String, start: Double, duration: Double?, lane: Int?)
+    /// Set an overlay's rectangle. Values are fractions of the frame and are clamped inside it.
     case place(id: String, x: Double, y: Double, width: Double, height: Double)
+    /// Move a picture clip to `index` on its own lane. The lane stays packed.
     case reorder(id: String, index: Int)
+    /// Cut a picture clip at a timeline time that falls strictly inside it.
     case split(id: String, at: Double)
+    /// Remove a clip from any lane. A picture lane closes the gap.
     case remove(id: String)
+    /// Copy a picture clip's source range onto a new audio clip and silence the picture.
     case detachAudio(id: String)
+    /// Store a preset and snap every stored time onto its frame grid.
     case setPreset(Preset)
+    /// Show one frame, or the video and split panes together. Split clips stay in the file either way.
     case setLayout(FrameLayout)
+    /// Set when the split lane begins, how long the second pane takes to slide in and out, or both. A `transition` of 0 is a cut.
+    case setSplit(start: Double?, transition: Double?)
 }
 
+/// Ids created by an edit. A split returns the left clip's existing id and the new right id.
 public struct ApplyResult: Equatable, Sendable {
     public var createdIDs: [String]
 
@@ -41,6 +58,7 @@ public struct ApplyResult: Equatable, Sendable {
     }
 }
 
+/// Applies an `Edit` to a timeline. The caller saves. Adding to `split` turns split screen on. Audio clips are created only by `detachAudio`.
 public enum TimelineEditor {
     public static func apply(
         _ edit: Edit,
@@ -165,7 +183,7 @@ public enum TimelineEditor {
             }
             throw SmidioError.clipNotFound(id)
 
-        case let .shift(id, start, duration, lane):
+        case let .shift(id, start, duration, targetLane):
             if let index = timeline.audio.firstIndex(where: { $0.id == id }) {
                 timeline.audio[index].start = Timebase.snap(max(0, start), fps: fps)
                 if let duration {
@@ -196,11 +214,11 @@ public enum TimelineEditor {
             if let duration {
                 timeline.overlay[index].duration = try positiveDuration(duration, fps: fps)
             }
-            if let lane {
-                guard lane >= 0, lane < timeline.overlayLanes else {
-                    throw SmidioError.io("No overlay track \(lane).")
+            if let targetLane {
+                guard targetLane >= 0, targetLane < timeline.overlayLanes else {
+                    throw SmidioError.io("No overlay track \(targetLane).")
                 }
-                timeline.overlay[index].lane = lane
+                timeline.overlay[index].lane = targetLane
             }
             return ApplyResult()
 
@@ -343,6 +361,22 @@ public enum TimelineEditor {
 
         case let .setLayout(layout):
             timeline.layout = layout
+            return ApplyResult()
+
+        case let .setSplit(start, transition):
+            if let start {
+                guard start.isFinite else { throw SmidioError.io("The split start must be a time in seconds.") }
+                timeline.splitStart = Timebase.snap(max(0, start), fps: fps)
+            }
+            if let transition {
+                guard transition.isFinite else {
+                    throw SmidioError.io("The split transition must be a length in seconds.")
+                }
+                timeline.splitTransition = Timebase.snap(
+                    min(max(0, transition), Timeline.maxSplitTransition),
+                    fps: fps
+                )
+            }
             return ApplyResult()
         }
     }
@@ -507,6 +541,8 @@ public enum TimelineEditor {
             timeline.audio[index].sourceIn = Timebase.snap(timeline.audio[index].sourceIn, fps: fps)
             timeline.audio[index].sourceOut = Timebase.snap(timeline.audio[index].sourceOut, fps: fps)
         }
+        timeline.splitStart = Timebase.snap(max(0, timeline.splitStart), fps: fps)
+        timeline.splitTransition = Timebase.snap(max(0, timeline.splitTransition), fps: fps)
     }
 
     private static func allIDs(_ timeline: Timeline) -> Set<String> {

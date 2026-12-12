@@ -5,6 +5,20 @@ import XCTest
 @testable import SmidioCore
 
 final class TranscriptTests: XCTestCase {
+    func testQuietAudioKeepsTheRecognizerTimes() {
+        let segments = [
+            SpokenSegment(words: [SpokenWord(text: "hi", start: 0.2, end: 0.4, confidence: 1)]),
+        ]
+        let silent = SpeechEdges.refine(
+            segments: segments,
+            samples: [Float](repeating: 0, count: 16_000),
+            sampleRate: 16_000
+        )
+        let short = SpeechEdges.refine(segments: segments, samples: [0.8], sampleRate: 16_000)
+        XCTAssertEqual(silent, segments)
+        XCTAssertEqual(short, segments)
+    }
+
     func testWordEdgesSnapToTheAudioEnvelope() {
         let rate = 16_000.0
         let samples = tone(rate: rate, pieces: [

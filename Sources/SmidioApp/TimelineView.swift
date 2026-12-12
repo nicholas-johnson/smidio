@@ -1,6 +1,7 @@
 import SwiftUI
 import SmidioCore
 
+/// The lane view: video, split, overlays, and detached audio. Tapping a lane name chooses where the next import lands.
 struct TimelineView: View {
     @Bindable var model: EditorModel
     @State private var zoomBase: Double?
@@ -190,9 +191,15 @@ struct TimelineView: View {
                 )
                 .contentShape(Rectangle())
                 .gesture(seek(on: track, lane: lane))
+            if track == .split {
+                SplitLaneBackdrop(model: model)
+            }
             ForEach(spans(track, lane: lane), id: \.id) { span in
                 clipView(span)
                     .offset(x: CGFloat(span.start) * model.pixelsPerSecond)
+            }
+            if track == .split {
+                SplitLaneControls(model: model)
             }
         }
         .frame(width: width, height: 52)
@@ -273,13 +280,15 @@ struct TimelineView: View {
     }
 
     private func spans(_ track: Track, lane: Int) -> [ClipSpan] {
-        model.project?.timeline.spans().filter { span in
+        // The second lane follows its split start while that is being dragged.
+        let timeline = track == .split ? model.timelineWithPendingSplit : model.project?.timeline
+        return timeline?.spans().filter { span in
             span.track == track && (track != .overlay || span.lane == lane)
         } ?? []
     }
 
     private func contentWidth(minimum: CGFloat) -> CGFloat {
-        let seconds = max(model.duration, 8)
+        let seconds = max(model.duration, model.timelineWithPendingSplit?.duration ?? 0, 8)
         return max(minimum, CGFloat(seconds) * model.pixelsPerSecond + 48)
     }
 

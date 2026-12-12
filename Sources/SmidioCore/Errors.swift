@@ -1,5 +1,6 @@
 import Foundation
 
+/// A failure the app, the command, and the MCP server show as text. `description` is the message a person reads.
 public enum SmidioError: Error, Equatable, CustomStringConvertible {
     case notAProject(String)
     case projectExists(String)

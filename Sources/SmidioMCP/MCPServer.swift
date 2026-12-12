@@ -2,6 +2,7 @@ import Foundation
 import SmidioCore
 import SmidioSpeech
 
+/// MCP server over stdin and stdout. Tool calls edit a project folder and return the same JSON as `smidio`.
 @main
 struct SmidioMCP {
     static func main() async {
@@ -15,6 +16,7 @@ struct SmidioMCP {
     }
 }
 
+/// Speaks MCP `initialize`, `ping`, `tools/list`, and `tools/call`. Screenshot calls append JPEG content after the JSON.
 struct MCPServer {
     func run() async throws {
         while let body = try readMessage() {
@@ -24,50 +26,79 @@ struct MCPServer {
     }
 
     private func handle(_ object: [String: Any]) async {
+        if let message = await response(for: object) {
+            write(message)
+        }
+    }
+
+    /// The JSON-RPC message to write, or nil when the request is a notification.
+    func response(for object: [String: Any]) async -> [String: Any]? {
         let method = object["method"] as? String ?? ""
         let id = object["id"]
         let params = object["params"] as? [String: Any] ?? [:]
         if id == nil || id is NSNull {
-            return
+            return nil
         }
         switch method {
         case "initialize":
             let requested = (params["protocolVersion"] as? String) ?? "2024-11-05"
             let version = supported.contains(requested) ? requested : "2024-11-05"
-            reply(id: id, result: [
+            return envelope(id: id, result: [
                 "protocolVersion": version,
                 "capabilities": ["tools": ["listChanged": false]],
                 "serverInfo": ["name": "smidio", "version": "1.0.0"],
             ])
         case "ping":
-            reply(id: id, result: [:])
+            return envelope(id: id, result: [:])
         case "tools/list":
-            reply(id: id, result: ["tools": toolDefinitions])
+            return envelope(id: id, result: ["tools": toolDefinitions])
         case "tools/call":
             let name = params["name"] as? String ?? ""
             let args = params["arguments"] as? [String: Any] ?? [:]
             let outcome = await call(name, args)
-            reply(id: id, result: [
-                "content": [["type": "text", "text": outcome.text]],
+            var content: [[String: Any]] = [["type": "text", "text": outcome.text]]
+            if !outcome.isError {
+                for image in outcome.images {
+                    content.append([
+                        "type": "image",
+                        "data": image.base64EncodedString(),
+                        "mimeType": "image/jpeg",
+                    ])
+                }
+            }
+            return envelope(id: id, result: [
+                "content": content,
                 "isError": outcome.isError,
             ])
         default:
-            replyError(id: id, code: -32601, message: "Method not found: \(method)")
+            return envelopeError(id: id, code: -32601, message: "Method not found: \(method)")
         }
     }
 
     private struct Outcome {
         var text: String
+        var images: [Data]
         var isError: Bool
     }
 
     private func call(_ name: String, _ args: [String: Any]) async -> Outcome {
         do {
+            if name == "screenshots" {
+                let project = try ProjectStore.open(at: try projectURL(args))
+                let shots = try await Screenshots.capture(
+                    project: project,
+                    clipID: optionalString(args["clip"]),
+                    at: optionalDouble(args["at"]),
+                    times: doubleList(args["times"]),
+                    count: optionalInt(args["count"])
+                )
+                return Outcome(text: try shots.json(), images: shots.frames.map(\.jpeg), isError: false)
+            }
             let text = try await dispatch(name, args)
-            return Outcome(text: text, isError: false)
+            return Outcome(text: text, images: [], isError: false)
         } catch {
             let message = (error as? SmidioError)?.description ?? error.localizedDescription
-            return Outcome(text: JSONResult.failure(message), isError: true)
+            return Outcome(text: JSONResult.failure(message), images: [], isError: true)
         }
     }
 
@@ -212,7 +243,13 @@ struct MCPServer {
         case "layout_set":
             var project = try ProjectStore.open(at: try projectURL(args))
             let layout = try requiredLayout(args["layout"])
-            let result = try await ProjectStore.apply(.setLayout(layout), to: &project)
+            let start = try optionalSeconds(args, "start")
+            let transition = try optionalSeconds(args, "transition")
+            var edits: [Edit] = [.setLayout(layout)]
+            if start != nil || transition != nil {
+                edits.append(.setSplit(start: start, transition: transition))
+            }
+            let result = try await ProjectStore.apply(edits, to: &project)
             return try JSONResult.success(project: project, createdIDs: result.createdIDs)
         case "export":
             let project = try ProjectStore.open(at: try projectURL(args))
@@ -275,8 +312,24 @@ struct MCPServer {
                 ["project"]
             ),
             tool(
+                "screenshots",
+                "Capture JPEG frames of the composed timeline so you can see what is on screen, including split panes and overlays. Pass times (timeline seconds) to shoot specific moments, such as transcript word starts. Pass at for one time, or clip to stay inside one clip. Omit them to spread a few frames across the timeline. time is seconds, timecode is HH:MM:SS:FF, and path is the JPEG. The images follow this JSON in the same order as frames.",
+                [
+                    "project": stringProp("Absolute path of the project folder."),
+                    "clip": stringProp("Sample inside this clip."),
+                    "at": numberProp("One timeline time, in seconds."),
+                    "times": [
+                        "type": "array",
+                        "items": ["type": "number"],
+                        "description": "Timeline times, in seconds. At most 12.",
+                    ],
+                    "count": numberProp("How many frames to spread across the range. Defaults to 4, at most 8."),
+                ],
+                ["project"]
+            ),
+            tool(
                 "clips_add",
-                "Add a file that already lives in media/. Video files go on the video track. Images can go on either track. Overlay images get a default rectangle. Omit lane and a free overlay track is used, adding one when the others overlap.",
+                "Add a file that already lives in media/. Video files go on the video track. Images can go on either track. Overlay images get a default rectangle. Omit lane and a free overlay track is used, adding one when the others overlap. The screen is split exactly while the split track has clips: they play back to back from splitStart, which layout_set start moves, and the video track fills the frame before and after.",
                 [
                     "project": stringProp("Absolute path of the project folder."),
                     "track": stringProp("video, split, or overlay. split is the second pane and turns split screen on."),
@@ -416,10 +469,12 @@ struct MCPServer {
             ),
             tool(
                 "layout_set",
-                "Set the active timeline to a single frame or a split screen. Landscape splits left and right. Portrait splits top and bottom.",
+                "Set the active timeline to a single frame or a split screen. Landscape splits left and right. Portrait splits top and bottom. The screen is split exactly while the split track has clips; before and after, the video track fills the frame. The split track begins at start and its clips follow one another from there. When it begins after 0 the second pane slides in, and when it ends before the timeline does the pane slides out; each takes transition seconds. Results report splitStart and splitTransition.",
                 [
                     "project": stringProp("Absolute path of the project folder."),
                     "layout": stringProp("single or split."),
+                    "start": numberProp("Timeline seconds at which the split track, and so the split screen, begins. Keeps its current value when omitted; a new timeline starts at 0."),
+                    "transition": numberProp("Seconds the second pane takes to slide in and out, from 0 to 3. 0 is a hard cut. Keeps its current value when omitted; a new timeline uses 0.4."),
                 ],
                 ["project", "layout"]
             ),
@@ -469,15 +524,7 @@ extension MCPServer {
             if header.count > 16_384 { throw SmidioError.io("MCP header is too large.") }
         }
         let headerText = String(decoding: header, as: UTF8.self)
-        guard let lengthLine = headerText.split(separator: "\r\n").first(where: {
-            $0.lowercased().hasPrefix("content-length:")
-        }) else {
-            throw SmidioError.io("MCP message is missing Content-Length.")
-        }
-        let raw = lengthLine.split(separator: ":", maxSplits: 1).last.map { $0.trimmingCharacters(in: .whitespaces) } ?? ""
-        guard let length = Int(raw), length >= 0 else {
-            throw SmidioError.io("MCP Content-Length is invalid.")
-        }
+        let length = try Self.contentLength(in: headerText)
         var body = Data()
         while body.count < length {
             let chunk = stdin.readData(ofLength: length - body.count)
@@ -487,16 +534,29 @@ extension MCPServer {
         return body
     }
 
-    fileprivate func reply(id: Any?, result: [String: Any]) {
-        write(["jsonrpc": "2.0", "id": id ?? NSNull(), "result": result])
+    static func contentLength(in headerText: String) throws -> Int {
+        guard let lengthLine = headerText.split(separator: "\r\n").first(where: {
+            $0.lowercased().hasPrefix("content-length:")
+        }) else {
+            throw SmidioError.io("MCP message is missing Content-Length.")
+        }
+        let raw = lengthLine.split(separator: ":", maxSplits: 1).last.map { $0.trimmingCharacters(in: .whitespaces) } ?? ""
+        guard let length = Int(raw), length >= 0 else {
+            throw SmidioError.io("MCP Content-Length is invalid.")
+        }
+        return length
     }
 
-    fileprivate func replyError(id: Any?, code: Int, message: String) {
-        write([
+    private func envelope(id: Any?, result: [String: Any]) -> [String: Any] {
+        ["jsonrpc": "2.0", "id": id ?? NSNull(), "result": result]
+    }
+
+    private func envelopeError(id: Any?, code: Int, message: String) -> [String: Any] {
+        [
             "jsonrpc": "2.0",
             "id": id ?? NSNull(),
             "error": ["code": code, "message": message],
-        ])
+        ]
     }
 
     private func write(_ object: [String: Any]) {
@@ -531,10 +591,27 @@ private func requiredDouble(_ args: [String: Any], _ key: String) throws -> Doub
     return value
 }
 
+private func doubleList(_ value: Any?) -> [Double] {
+    if let list = value as? [Any] {
+        return list.compactMap { optionalDouble($0) }
+    }
+    if let one = optionalDouble(value) { return [one] }
+    return []
+}
+
 private func optionalDouble(_ value: Any?) -> Double? {
     if let number = value as? NSNumber { return number.doubleValue }
     if let text = value as? String, let number = Double(text) { return number }
     return nil
+}
+
+/// A number of seconds that may be left out, but not sent as something else.
+private func optionalSeconds(_ args: [String: Any], _ key: String) throws -> Double? {
+    guard let raw = args[key], !(raw is NSNull) else { return nil }
+    guard let value = optionalDouble(raw), value.isFinite else {
+        throw SmidioError.io("\(key) must be a number of seconds.")
+    }
+    return value
 }
 
 private func requiredInt(_ args: [String: Any], _ key: String) throws -> Int {

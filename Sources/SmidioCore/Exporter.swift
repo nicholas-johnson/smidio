@@ -3,8 +3,10 @@ import CoreGraphics
 import Foundation
 import QuartzCore
 
+/// Renders the active timeline to an mp4. The default path is `exports/<preset>.mp4`, replacing a file already there.
 @MainActor
 public enum Exporter {
+    /// `preset` overrides the frame for this render and is not saved. `output` replaces the default path.
     public static func export(project: Project, preset: Preset? = nil, to output: URL? = nil) async throws -> URL {
         var exportProject = project
         let preset = preset ?? project.timeline.preset
@@ -79,6 +81,7 @@ public enum Exporter {
             layer.opacity = 1
             layer.beginTime = AVCoreAnimationBeginTimeAtZero + still.start
             layer.duration = max(still.duration, 1.0 / 30.0)
+            follow(still, with: layer, in: size)
             parent.addSublayer(layer)
         }
 
@@ -86,6 +89,48 @@ public enum Exporter {
             postProcessingAsVideoLayer: videoLayer,
             in: parent
         )
+    }
+
+    /// Moves a still's layer along its keyframes, so it slides with its split pane. The animation runs on the layer's own clock, which starts when the still does.
+    private static func follow(_ still: StillPlacement, with layer: CALayer, in size: CGSize) {
+        guard !still.keyframes.isEmpty else { return }
+        let length = max(still.duration, 1.0 / 30.0)
+        var times: [Double] = []
+        var frames: [CGRect] = []
+        for key in still.keyframes {
+            let time = min(max((key.time - still.start) / length, 0), 1)
+            let frame = Geometry.pixelRect(key.rect, in: size, flipped: false)
+            if let last = times.last, time <= last {
+                frames[frames.count - 1] = frame
+            } else {
+                times.append(time)
+                frames.append(frame)
+            }
+        }
+        // Key times have to run from 0 to 1. Hold the first and last rectangles out to the ends.
+        if let first = times.first, first > 0 {
+            times.insert(0, at: 0)
+            frames.insert(frames[0], at: 0)
+        }
+        if let last = times.last, last < 1 {
+            times.append(1)
+            frames.append(frames[frames.count - 1])
+        }
+        guard times.count > 1 else { return }
+
+        let position = CAKeyframeAnimation(keyPath: "position")
+        position.values = frames.map { NSValue(point: CGPoint(x: $0.midX, y: $0.midY)) }
+        let bounds = CAKeyframeAnimation(keyPath: "bounds")
+        bounds.values = frames.map { NSValue(rect: CGRect(origin: .zero, size: $0.size)) }
+        for animation in [position, bounds] {
+            animation.keyTimes = times.map { NSNumber(value: $0) }
+            animation.calculationMode = .linear
+            animation.beginTime = AVCoreAnimationBeginTimeAtZero
+            animation.duration = length
+            animation.fillMode = .both
+            animation.isRemovedOnCompletion = false
+            layer.add(animation, forKey: animation.keyPath)
+        }
     }
 
 }

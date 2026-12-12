@@ -3,6 +3,7 @@ import AppKit
 import Foundation
 import SmidioCore
 
+/// The open project, the player, and the selection. Clip edits go through `ProjectStore` and register undo. The project folder is watched, so a command's save reloads the preview.
 @MainActor
 @Observable
 final class EditorModel {
@@ -12,6 +13,10 @@ final class EditorModel {
     var selectedID: String?
     var destinationTrack: Track = .video
     var overlayLane: Int = 0
+    /// Where the split start is being dragged to, before the drag is saved.
+    var pendingSplitStart: Double?
+    /// The split animation length being dragged to, before the drag is saved.
+    var pendingSplitTransition: Double?
     var currentTime: Double = 0
     var isPlaying = false
     var isScrubbing = false
@@ -137,10 +142,15 @@ final class EditorModel {
     }
 
     func perform(_ edit: Edit, name: String) async {
+        await perform([edit], name: name)
+    }
+
+    /// Several edits as one save and one undo step.
+    func perform(_ edits: [Edit], name: String) async {
         guard var current = project else { return }
         let before = current.timeline
         do {
-            let result = try await ProjectStore.apply(edit, to: &current)
+            let result = try await ProjectStore.apply(edits, to: &current)
             project = current
             rememberSaved()
             if let id = result.createdIDs.last {
@@ -198,7 +208,7 @@ final class EditorModel {
     }
 
     func deleteSelected() async {
-        guard let selectedID else { return }
+        guard let selectedID = selectedClipID else { return }
         await perform(.remove(id: selectedID), name: "Delete")
         self.selectedID = nil
     }

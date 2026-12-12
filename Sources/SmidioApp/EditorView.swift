@@ -5,6 +5,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 import SmidioCore
 
+/// Mac editor for a Smidio folder. It previews the active timeline and writes the same files as `smidio`.
 @main
 struct SmidioApp: App {
     @State private var model = EditorModel()
@@ -36,11 +37,15 @@ struct SmidioApp: App {
                     Task { await model.addOverlayLane() }
                 }
                 .disabled(model.project == nil || (model.project?.timeline.overlayLanes ?? 1) >= Timeline.maxOverlayLanes)
+                Button("Start Split Screen at Playhead") {
+                    Task { await model.startSplitAtPlayhead() }
+                }
+                .disabled(model.project == nil)
                 Button("Delete Clip") {
                     Task { await model.deleteSelected() }
                 }
                 .keyboardShortcut(.delete, modifiers: [])
-                .disabled(model.selectedID == nil)
+                .disabled(model.selectedClipID == nil)
             }
             CommandMenu("Playback") {
                 Button("Play or Pause") {
@@ -289,9 +294,13 @@ struct EditorView: View {
                 .disabled(!model.canDetachAudio)
                 .help("Pull this clip's sound onto the audio lane.")
             Button(model.project?.timeline.layout == .split ? "One Frame" : "Split Screen") {
-                let next: FrameLayout = model.project?.timeline.layout == .split ? .single : .split
-                Task { await model.perform(.setLayout(next), name: "Layout") }
+                Task { await model.toggleSplitScreen() }
             }
+            .help(
+                model.project?.timeline.layout == .split
+                    ? "Go back to one frame."
+                    : "Start a split screen at the playhead. The next import lands in the second pane."
+            )
             Picker("Preset", selection: preset) {
                 ForEach(Preset.allCases, id: \.self) { item in
                     Text(item.rawValue.capitalized).tag(item)
@@ -368,7 +377,11 @@ struct EditorView: View {
                 in: 0...max(model.duration, 0.001),
                 onEditingChanged: { model.isScrubbing = $0 }
             )
-            if let selectedID = model.selectedID {
+            if let readout = model.splitReadout {
+                Text(readout)
+                    .font(.system(.caption, design: .monospaced))
+                    .foregroundStyle(.secondary)
+            } else if let selectedID = model.selectedClipID {
                 Text(selectedID)
                     .font(.system(.caption, design: .monospaced))
                     .foregroundStyle(.secondary)
@@ -421,14 +434,16 @@ struct PreviewPane: View {
                     .allowsHitTesting(false)
                 ForEach(visible, id: \.id) { still in
                     if still.role == .base {
+                        // A still in a split pane slides with the pane.
+                        let rect = still.rect(at: frameTime)
                         stillImage(still)
                             .frame(
-                                width: max(1, still.rect.width * box.width),
-                                height: max(1, still.rect.height * box.height)
+                                width: max(1, rect.width * box.width),
+                                height: max(1, rect.height * box.height)
                             )
                             .position(
-                                x: (still.rect.x + still.rect.width / 2) * box.width,
-                                y: (still.rect.y + still.rect.height / 2) * box.height
+                                x: (rect.x + rect.width / 2) * box.width,
+                                y: (rect.y + rect.height / 2) * box.height
                             )
                             .allowsHitTesting(false)
                     } else {
@@ -448,10 +463,11 @@ struct PreviewPane: View {
                         )
                     }
                 }
-                if model.project?.timeline.layout == .split {
+                if let seam = splitSeam {
                     splitDivider(
                         box: box,
-                        portrait: model.project?.timeline.preset.orientation == .portrait
+                        portrait: model.project?.timeline.preset.orientation == .portrait,
+                        seam: seam
                     )
                 }
             }
@@ -464,12 +480,31 @@ struct PreviewPane: View {
         .padding(.bottom, 8)
     }
 
-    private func splitDivider(box: CGSize, portrait: Bool) -> some View {
+    /// The divider sits on the edge between the panes, which moves while the split slides in or out.
+    private func splitDivider(box: CGSize, portrait: Bool, seam: Double) -> some View {
         Rectangle()
             .fill(Color.white.opacity(0.55))
             .frame(width: portrait ? box.width : 1, height: portrait ? 1 : box.height)
-            .position(x: box.width / 2, y: box.height / 2)
+            .position(
+                x: portrait ? box.width / 2 : box.width * seam,
+                y: portrait ? box.height * seam : box.height / 2
+            )
             .allowsHitTesting(false)
+    }
+
+    /// Where the panes meet on the frame showing, from 0 to 1. Nil while the frame is whole.
+    private var splitSeam: Double? {
+        guard let timeline = model.project?.timeline, timeline.layout == .split else { return nil }
+        let progress = timeline.splitProgress(atFrame: model.previewFrame)
+        guard progress > 0.001 else { return nil }
+        let pane = timeline.paneRect(.primary, progress: progress)
+        return timeline.preset.orientation == .portrait ? pane.height : pane.width
+    }
+
+    /// The start of the frame showing. Stills step with the video, one frame at a time.
+    private var frameTime: Double {
+        guard let fps = model.project?.timeline.preset.fps else { return model.currentTime }
+        return Timebase.seconds(model.previewFrame, fps: fps)
     }
 
     private var visible: [StillPlacement] {

@@ -2,7 +2,7 @@
   let preset = $state("youtube");
 </script>
 
-<title>Smidio</title>
+<title>The edit is a folder</title>
 
 <section class="hero">
   <p class="kicker">macOS video editor</p>

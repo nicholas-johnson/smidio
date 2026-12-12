@@ -1,6 +1,7 @@
 import CoreGraphics
 import Foundation
 
+/// A rectangle as fractions of the frame. The origin is the top left, and each value is in 0...1.
 public struct NormalizedRect: Equatable, Sendable {
     public var x: Double
     public var y: Double
@@ -17,6 +18,7 @@ public struct NormalizedRect: Equatable, Sendable {
     public static let full = NormalizedRect(x: 0, y: 0, width: 1, height: 1)
 }
 
+/// Frame geometry. Normalized values use a top-left origin.
 public enum Geometry {
     /// Keeps the rectangle inside the canvas. Origin is top-left, values are 0...1.
     public static func clamp(x: Double, y: Double, width: Double, height: Double) -> NormalizedRect {
@@ -86,6 +88,7 @@ public enum Geometry {
     }
 }
 
+/// Scales a video track into the render frame, letterboxing or cropping with the preset's `Fit`.
 public enum VideoFit {
     /// Maps source pixels into `viewport`, or the full render frame when `viewport` is omitted.
     public static func transform(
@@ -114,6 +117,7 @@ public enum VideoFit {
     }
 }
 
+/// `single` shows the video lane full frame. `split` shows the video and split lanes together.
 public enum FrameLayout: String, Codable, Sendable, Equatable {
     case single
     case split
@@ -121,20 +125,34 @@ public enum FrameLayout: String, Codable, Sendable, Equatable {
 
 extension Geometry {
     /// Split screen is side by side in landscape and stacked in portrait.
+    ///
+    /// `progress` runs from 0, one full frame, to 1, a settled split. In between, the second pane
+    /// pushes in from the right or the bottom edge and the first pane gives way to it.
     public static func panes(
         layout: FrameLayout,
-        canvas: CGSize
+        canvas: CGSize,
+        progress: Double = 1
     ) -> (primary: NormalizedRect, secondary: NormalizedRect?) {
         guard layout == .split else { return (.full, nil) }
+        let amount = progress.isFinite ? min(max(progress, 0), 1) : 1
         if canvas.width >= canvas.height {
+            let edge = wholePixel(1 - 0.5 * amount, of: canvas.width)
             return (
-                NormalizedRect(x: 0, y: 0, width: 0.5, height: 1),
-                NormalizedRect(x: 0.5, y: 0, width: 0.5, height: 1)
+                NormalizedRect(x: 0, y: 0, width: edge, height: 1),
+                NormalizedRect(x: edge, y: 0, width: 0.5, height: 1)
             )
         }
+        let edge = wholePixel(1 - 0.5 * amount, of: canvas.height)
         return (
-            NormalizedRect(x: 0, y: 0, width: 1, height: 0.5),
-            NormalizedRect(x: 0, y: 0.5, width: 1, height: 0.5)
+            NormalizedRect(x: 0, y: 0, width: 1, height: edge),
+            NormalizedRect(x: 0, y: edge, width: 1, height: 0.5)
         )
+    }
+
+    /// Keeps the seam between the panes on a pixel boundary, so neither pane blurs along it.
+    private static func wholePixel(_ fraction: Double, of length: CGFloat) -> Double {
+        let pixels = Double(length)
+        guard pixels >= 1 else { return fraction }
+        return (fraction * pixels).rounded() / pixels
     }
 }

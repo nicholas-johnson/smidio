@@ -278,9 +278,9 @@ checksum = "9b4f627cb1b25917193a259e49bdad08f671f8d9708acfd5fe0a8c1455d87220"
 
 [[package]]
 name = "perk"
-version = "0.3.0"
+version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1c57065654a9a2684b4339f66eee4ac3de3cd08ef5a32b2e13fd1ffb4c7b4191"
+checksum = "36992b75d75dce31309cbb6ca40d262da5109900c21226c4d70135084a29cdc7"
 dependencies = [
  "axum",
  "futures-core",
@@ -294,9 +294,9 @@ dependencies = [
 
 [[package]]
 name = "perk-compiler"
-version = "0.3.0"
+version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "32227ec56525e5f9d75b65de2641ffe0032bb622440386de42ee2726ce931d25"
+checksum = "5169da77e2b016ba0a972362a3959d8526f89968ddb859d8b0f031e4b1261304"
 dependencies = [
  "perk-config",
  "perk-markdown",
@@ -304,9 +304,9 @@ dependencies = [
 
 [[package]]
 name = "perk-config"
-version = "0.3.0"
+version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4b824da31eaf883034053e2190df2a717ffc08c90394e394723285ec342903ef"
+checksum = "2ec3ea6d32830fef3eaa37dcf34e2c8c611da03f83b369909ab415c998537732"
 dependencies = [
  "serde",
  "toml",
@@ -314,9 +314,9 @@ dependencies = [
 
 [[package]]
 name = "perk-markdown"
-version = "0.3.0"
+version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0b59071b8f36e58a660d5b18beb08e0d37e72e1eb9d8ba068601674f52ae9217"
+checksum = "9fa319bec94a49e21b2987ad05624fb0aa4d6a24e4d8d42c2a9b6507ea42f74c"
 dependencies = [
  "pulldown-cmark",
 ]

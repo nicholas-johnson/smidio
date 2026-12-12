@@ -7,6 +7,7 @@ extension Preset: ExpressibleByArgument {}
 extension Track: ExpressibleByArgument {}
 extension FrameLayout: ExpressibleByArgument {}
 
+/// Edits a Smidio project folder. Every command prints JSON. A failure prints `{"ok": false, "error": "..."}` and exits 1.
 @main
 struct SmidioCLI: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
@@ -20,6 +21,7 @@ struct SmidioCLI: AsyncParsableCommand {
             ImportCommand.self,
             ClipsCommand.self,
             TranscriptCommand.self,
+            ScreenshotsCommand.self,
             ExportCommand.self,
         ]
     )
@@ -389,16 +391,27 @@ struct TimelinesCommand: AsyncParsableCommand {
 struct LayoutCommand: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "layout",
-        abstract: "Use one frame, or a split screen. Landscape is side by side. Portrait is stacked."
+        abstract: "Use one frame, or a split screen. Landscape is side by side. Portrait is stacked.",
+        discussion: "The screen is split exactly while the split track has clips. Before and after, the video track fills the frame. The second pane slides in when the split starts after 0, and slides out when it ends before the timeline does."
     )
 
     @OptionGroup var options: ProjectOptions
     @Argument(help: "single or split.") var layout: FrameLayout
 
+    @Option(help: "Timeline seconds at which the split track, and so the split screen, begins.")
+    var start: Double?
+
+    @Option(help: "Seconds the second pane takes to slide in and out, from 0 to 3. 0 is a hard cut.")
+    var transition: Double?
+
     func run() async throws {
         await runCommand {
             var project = try ProjectStore.open(at: options.url())
-            let result = try await ProjectStore.apply(.setLayout(layout), to: &project)
+            var edits: [Edit] = [.setLayout(layout)]
+            if start != nil || transition != nil {
+                edits.append(.setSplit(start: start, transition: transition))
+            }
+            let result = try await ProjectStore.apply(edits, to: &project)
             return try JSONResult.success(project: project, createdIDs: result.createdIDs)
         }
     }
@@ -407,7 +420,7 @@ struct LayoutCommand: AsyncParsableCommand {
 struct TranscriptCommand: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "transcript",
-        abstract: "Transcribe speech. Word times are seconds you can pass to clips split and trim."
+        abstract: "Transcribe speech. start and end are timeline seconds for clips split and clips shift. in and out are source seconds for clips trim and clips add. timecode is HH:MM:SS:FF."
     )
 
     @OptionGroup var options: ProjectOptions
@@ -435,6 +448,41 @@ struct TranscriptCommand: AsyncParsableCommand {
                 language: language
             )
             return try transcript.json()
+        }
+    }
+}
+
+struct ScreenshotsCommand: AsyncParsableCommand {
+    static let configuration = CommandConfiguration(
+        commandName: "screenshots",
+        abstract: "Save JPEG frames of the composed timeline, including split panes and overlays, into screenshots/."
+    )
+
+    @OptionGroup var options: ProjectOptions
+
+    @Option(help: "Stay inside this clip.")
+    var clip: String?
+
+    @Option(help: "One timeline time, in seconds.")
+    var at: Double?
+
+    @Option(name: .long, parsing: .upToNextOption, help: "Timeline times, in seconds.")
+    var times: [Double] = []
+
+    @Option(help: "How many frames to spread across the range. Defaults to 4, at most 8.")
+    var count: Int?
+
+    func run() async throws {
+        await runCommand {
+            let project = try ProjectStore.open(at: options.url())
+            let shots = try await Screenshots.capture(
+                project: project,
+                clipID: clip,
+                at: at,
+                times: times,
+                count: count
+            )
+            return try shots.json()
         }
     }
 }

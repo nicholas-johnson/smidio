@@ -3,7 +3,9 @@ import CoreGraphics
 import Foundation
 import ImageIO
 
+/// Project-relative media paths. A stored path starts with `media/`, has no `..`, and is not absolute.
 public enum MediaPaths {
+    /// Accepts a `media/...` path and rejects absolute paths and `..`.
     public static func normalize(_ path: String) throws -> String {
         let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { throw SmidioError.mediaOutsideProject(path) }
@@ -16,6 +18,7 @@ public enum MediaPaths {
         return parts.joined(separator: "/")
     }
 
+    /// The file URL for a project-relative media path. The result stays inside `root`.
     public static func resolve(_ relative: String, root: URL) throws -> URL {
         let normal = try normalize(relative)
         let root = root.standardizedFileURL
@@ -31,6 +34,7 @@ public enum MediaPaths {
     }
 }
 
+/// Reads images and video duration from files under a project folder.
 public struct DiskMediaCatalog: MediaCatalog, Sendable {
     public var root: URL
 
@@ -51,6 +55,7 @@ public struct DiskMediaCatalog: MediaCatalog, Sendable {
     }
 }
 
+/// Pixel size and bitmap for PNG, JPEG, HEIC, GIF, TIFF, BMP, and WebP.
 public enum ImageFiles {
     public static func pixelSize(_ url: URL) -> (width: Int, height: Int)? {
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),

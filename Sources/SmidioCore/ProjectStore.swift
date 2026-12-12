@@ -1,7 +1,9 @@
 import Foundation
 
+/// A project folder. `timeline` is the active cut, also stored in `timelines` under `active`.
 public struct Project: Equatable, Sendable {
     public var root: URL
+    /// Name of the timeline commands and the app edit.
     public var active: String
     public var timelines: [Timeline]
     /// The timeline currently being edited. Saved back into `timelines` by name.
@@ -37,6 +39,7 @@ struct ProjectManifest: Codable, Equatable {
     var timelines: [String]
 }
 
+/// Timeline names: letters, numbers, spaces, hyphens, and underscores, at most 80 characters. Comparison ignores case.
 public enum TimelineName {
     public static func validate(_ raw: String) throws -> String {
         let name = raw.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -68,7 +71,9 @@ public enum TimelineName {
     }
 }
 
+/// Reads and writes a project folder: `project.json`, `timelines/<name>.json`, and `media/`.
 public enum ProjectStore {
+    /// `project.json` in the project folder.
     public static func manifestURL(in root: URL) -> URL {
         root.appendingPathComponent("project.json")
     }
@@ -81,6 +86,7 @@ public enum ProjectStore {
         timelinesDirectory(in: root).appendingPathComponent(name).appendingPathExtension("json")
     }
 
+    /// Creates `media/`, one timeline named from the folder, and `project.json`. Fails when a project is already there.
     public static func create(at directory: URL, preset: Preset) throws -> Project {
         let directory = directory.standardizedFileURL
         if FileManager.default.fileExists(atPath: manifestURL(in: directory).path)
@@ -107,6 +113,7 @@ public enum ProjectStore {
         return project
     }
 
+    /// Opens `project.json`, or a legacy `timeline.json` when that is all the folder has.
     public static func open(at directory: URL) throws -> Project {
         let directory = directory.standardizedFileURL
         let manifest = manifestURL(in: directory)
@@ -127,6 +134,7 @@ public enum ProjectStore {
         }
     }
 
+    /// Adds a timeline and makes it active.
     public static func addTimeline(named raw: String, preset: Preset, to project: inout Project) throws {
         let name = try TimelineName.validate(raw)
         if project.timelines.contains(where: { TimelineName.same($0.name, name) }) {
@@ -140,6 +148,7 @@ public enum ProjectStore {
         _ = try save(&project)
     }
 
+    /// Saves the current timeline, then loads and activates the named one.
     public static func activate(_ raw: String, in project: inout Project) throws {
         let name = try TimelineName.validate(raw)
         guard let match = project.timelines.first(where: { TimelineName.same($0.name, name) }) else {
@@ -166,6 +175,7 @@ public enum ProjectStore {
         _ = try save(&project)
     }
 
+    /// Deletes a timeline file. The project keeps at least one, and removing the active one selects the first that remains.
     public static func removeTimeline(named raw: String, from project: inout Project) throws {
         let name = try TimelineName.validate(raw)
         guard project.timelines.count > 1 else {
@@ -191,6 +201,7 @@ public enum ProjectStore {
         }
     }
 
+    /// Writes every timeline and `project.json`. A leftover `timeline.json` is removed. Returns the active timeline's JSON.
     @discardableResult
     public static func save(_ project: inout Project) throws -> Data {
         project.syncActive()
@@ -240,6 +251,7 @@ public enum ProjectStore {
         return try TimelineJSON.data(project.timeline)
     }
 
+    /// Copies a file into `media/` and returns the project-relative path. A name collision becomes `name-2.ext`.
     public static func importMedia(from file: URL, into project: Project) throws -> String {
         let source = file.standardizedFileURL
         guard FileManager.default.fileExists(atPath: source.path) else {
@@ -270,6 +282,7 @@ public enum ProjectStore {
         return "media/\(filename)"
     }
 
+    /// Applies an edit to the active timeline and saves the project.
     public static func apply(_ edit: Edit, to project: inout Project) async throws -> ApplyResult {
         let catalog = DiskMediaCatalog(root: project.root)
         let result = try await TimelineEditor.apply(edit, to: &project.timeline, media: catalog)

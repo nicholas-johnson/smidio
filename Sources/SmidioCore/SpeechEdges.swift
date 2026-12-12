@@ -1,5 +1,6 @@
 import Foundation
 
+/// Aligns Whisper word edges to the audio's own onsets and offsets.
 public enum SpeechEdges {
     /// Pulls each word's edges onto the nearest speech onset and offset.
     /// Continuous speech with no silence nearby keeps the recognizer's time.
