@@ -74,6 +74,16 @@ public enum Geometry {
         let x = 1 - width - margin
         return clamp(x: x, y: margin, width: width, height: boxHeight)
     }
+
+    /// Moves a default overlay down the frame for each track above the first.
+    public static func stagger(_ rect: NormalizedRect, lane: Int) -> NormalizedRect {
+        guard lane > 0 else { return rect }
+        let step = 0.08 * Double(lane)
+        if rect.y + step + rect.height <= 1 {
+            return clamp(x: rect.x, y: rect.y + step, width: rect.width, height: rect.height)
+        }
+        return clamp(x: max(0, rect.x - step), y: rect.y, width: rect.width, height: rect.height)
+    }
 }
 
 public enum VideoFit {

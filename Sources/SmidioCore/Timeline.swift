@@ -85,6 +85,8 @@ public struct OverlayClip: Codable, Equatable, Identifiable, Sendable {
     public var y: Double
     public var width: Double
     public var height: Double
+    /// 0 is the track next to the video. Higher tracks draw in front.
+    public var lane: Int
 
     public init(
         id: String,
@@ -94,7 +96,8 @@ public struct OverlayClip: Codable, Equatable, Identifiable, Sendable {
         x: Double,
         y: Double,
         width: Double,
-        height: Double
+        height: Double,
+        lane: Int = 0
     ) {
         self.id = id
         self.media = media
@@ -104,6 +107,24 @@ public struct OverlayClip: Codable, Equatable, Identifiable, Sendable {
         self.y = y
         self.width = width
         self.height = height
+        self.lane = lane
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, media, start, duration, x, y, width, height, lane
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        media = try container.decode(String.self, forKey: .media)
+        start = try container.decode(Double.self, forKey: .start)
+        duration = try container.decode(Double.self, forKey: .duration)
+        x = try container.decode(Double.self, forKey: .x)
+        y = try container.decode(Double.self, forKey: .y)
+        width = try container.decode(Double.self, forKey: .width)
+        height = try container.decode(Double.self, forKey: .height)
+        lane = try container.decodeIfPresent(Int.self, forKey: .lane) ?? 0
     }
 
     public var rect: NormalizedRect {
@@ -116,12 +137,14 @@ public struct ClipSpan: Codable, Equatable, Identifiable, Sendable {
     public var track: Track
     public var start: Double
     public var end: Double
+    public var lane: Int
 
-    public init(id: String, track: Track, start: Double, end: Double) {
+    public init(id: String, track: Track, start: Double, end: Double, lane: Int = 0) {
         self.id = id
         self.track = track
         self.start = start
         self.end = end
+        self.lane = lane
     }
 }
 
@@ -180,7 +203,8 @@ public struct Timeline: Codable, Equatable, Sendable {
                     id: clip.id,
                     track: .overlay,
                     start: Timebase.seconds(startFrame, fps: fps),
-                    end: Timebase.seconds(max(startFrame, endFrame), fps: fps)
+                    end: Timebase.seconds(max(startFrame, endFrame), fps: fps),
+                    lane: clip.lane
                 )
             )
         }

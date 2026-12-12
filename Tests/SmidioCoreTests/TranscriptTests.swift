@@ -5,6 +5,29 @@ import XCTest
 @testable import SmidioCore
 
 final class TranscriptTests: XCTestCase {
+    func testWordEdgesSnapToTheAudioEnvelope() {
+        let rate = 16_000.0
+        let samples = tone(rate: rate, pieces: [
+            (0.5, false),
+            (0.4, true),
+            (0.5, false),
+            (0.4, true),
+            (0.2, false),
+        ])
+        let segments = [
+            SpokenSegment(words: [
+                SpokenWord(text: "one", start: 0.3, end: 0.7, confidence: 1),
+                SpokenWord(text: "two", start: 1.2, end: 1.6, confidence: 1),
+            ]),
+        ]
+        let refined = SpeechEdges.refine(segments: segments, samples: samples, sampleRate: rate)
+        let words = refined[0].words
+        XCTAssertEqual(words[0].start, 0.5, accuracy: 0.02)
+        XCTAssertEqual(words[0].end, 0.9, accuracy: 0.02)
+        XCTAssertEqual(words[1].start, 1.4, accuracy: 0.02)
+        XCTAssertEqual(words[1].end, 1.8, accuracy: 0.02)
+    }
+
     func testTimecodeUsesTheEditorFrameGrid() {
         XCTAssertEqual(Transcripts.timecode(0, fps: 30), "00:00:00:00")
         XCTAssertEqual(Transcripts.timecode(1.5, fps: 30), "00:00:01:15")
@@ -56,7 +79,7 @@ final class TranscriptTests: XCTestCase {
         XCTAssertEqual(edge.start, 5)
         XCTAssertEqual(edge.timecode, "00:00:05:00")
         XCTAssertEqual(edge.endTimecode, "00:00:05:12")
-        XCTAssertEqual(transcript.utterances.map(\.text), ["edge hello there"])
+        XCTAssertEqual(transcript.utterances.map(\.text), ["edge", "hello there"])
         XCTAssertEqual(transcript.text, "edge hello there")
 
         let json = try transcript.json()
@@ -206,5 +229,23 @@ final class TranscriptTests: XCTestCase {
         } catch let error as SmidioError {
             XCTAssertTrue(error.description.contains("no audio"))
         }
+    }
+
+    private func tone(rate: Double, pieces: [(Double, Bool)]) -> [Float] {
+        var samples: [Float] = []
+        var phase = 0.0
+        let step = 2 * Double.pi * 220 / rate
+        for (seconds, voiced) in pieces {
+            let count = Int((seconds * rate).rounded())
+            for _ in 0..<count {
+                if voiced {
+                    samples.append(Float(sin(phase) * 0.5))
+                    phase += step
+                } else {
+                    samples.append(0)
+                }
+            }
+        }
+        return samples
     }
 }

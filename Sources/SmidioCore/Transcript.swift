@@ -241,23 +241,28 @@ public enum Transcripts {
         var words: [TranscriptWord] = []
         var utterances: [TranscriptUtterance] = []
         for segment in segments {
+            var placedWords: [TranscriptWord] = []
+            for spoken in segment.words {
+                if target.sourceOnly {
+                    placedWords.append(contentsOf: sourceWords(spoken, media: media, fps: fps))
+                } else {
+                    placedWords.append(contentsOf: clipWords(spoken, clips: clips, fps: fps))
+                }
+            }
+            words.append(contentsOf: placedWords)
             var group: [TranscriptWord] = []
             func flush() {
                 guard let utterance = utterance(from: group, fps: fps) else { return }
                 utterances.append(utterance)
                 group.removeAll()
             }
-            for spoken in segment.words {
-                let placedWords = target.sourceOnly
-                    ? sourceWords(spoken, media: media, fps: fps)
-                    : clipWords(spoken, clips: clips, fps: fps)
-                for word in placedWords {
-                    if let previous = group.last, previous.clip != word.clip || previous.media != word.media {
-                        flush()
-                    }
-                    group.append(word)
-                    words.append(word)
+            for word in placedWords.sorted(by: earlier) {
+                if let previous = group.last,
+                   previous.clip != word.clip || previous.media != word.media || word.start - previous.end > 0.35
+                {
+                    flush()
                 }
+                group.append(word)
             }
             flush()
         }

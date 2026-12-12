@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 import SmidioCore
 import WhisperKit
@@ -73,7 +74,9 @@ private actor SpeechEngine {
         } catch {
             throw SmidioError.io("Transcription failed: \(error.localizedDescription)")
         }
-        return try segments(from: results)
+        let spoken = try segments(from: results)
+        let samples = try Self.samples(from: audio)
+        return SpeechEdges.refine(segments: spoken, samples: samples.buffer, sampleRate: samples.rate)
     }
 
     private func pipeline(model: String) async throws -> WhisperKit {
@@ -140,5 +143,28 @@ private actor SpeechEngine {
             throw SmidioError.io("The speech model did not return word timings. Try a larger model such as small.")
         }
         return spoken
+    }
+
+    private static func samples(from url: URL) throws -> (buffer: [Float], rate: Double) {
+        let file = try AVAudioFile(forReading: url)
+        let format = file.processingFormat
+        let frames = AVAudioFrameCount(file.length)
+        guard frames > 0, let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames) else {
+            return ([], format.sampleRate)
+        }
+        try file.read(into: buffer)
+        guard let channels = buffer.floatChannelData else { return ([], format.sampleRate) }
+        let count = Int(buffer.frameLength)
+        let channelCount = Int(format.channelCount)
+        var mono = [Float](repeating: 0, count: count)
+        if channelCount == 0 { return (mono, format.sampleRate) }
+        for index in 0..<count {
+            var sum: Float = 0
+            for channel in 0..<channelCount {
+                sum += channels[channel][index]
+            }
+            mono[index] = sum / Float(channelCount)
+        }
+        return (mono, format.sampleRate)
     }
 }
