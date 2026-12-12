@@ -1,0 +1,5 @@
+# Static export. `cargo run -- build` writes dist/ for GitHub Pages.
+
+[build]
+output = "static"
+dist = "dist"

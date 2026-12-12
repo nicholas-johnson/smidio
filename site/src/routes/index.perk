@@ -1,0 +1,78 @@
+<title>Smidio</title>
+
+<section class="hero">
+  <p class="kicker">macOS video editor</p>
+  <h1>The edit is a folder.</h1>
+  <p class="lede">Smidio stores a timeline as files. Cut it in the Mac app, drive it from the terminal, or hand the same folder to an agent.</p>
+  <p class="actions">
+    <a class="button" href="/guide">Read the guide</a>
+    <a class="button quiet" href="https://github.com/nicholas-johnson/smidio">View the source</a>
+  </p>
+</section>
+
+<ol class="ways">
+  <li>
+    <span>01</span>
+    <h2>App</h2>
+    <p>Open a project folder, arrange clips on the timeline, and export an mp4.</p>
+  </li>
+  <li>
+    <span>02</span>
+    <h2>Terminal</h2>
+    <p><code>smidio</code> creates the folder, trims and orders clips, and renders the timeline.</p>
+  </li>
+  <li>
+    <span>03</span>
+    <h2>Agent</h2>
+    <p>Connect Claude, Grok, ChatGPT, or Cursor. They edit the project through the same tools.</p>
+  </li>
+</ol>
+
+<section class="frame-demo">
+  <div>
+    <h2>One timeline, three frames.</h2>
+    <p class="lede">A project picks a preset. YouTube letterboxes. Shorts and TikTok fill a vertical frame. Switch the preset and the same clips reframe.</p>
+    <div class="choices" role="group" aria-label="Frame preset">
+      {#if preset === "youtube"}
+        <button aria-pressed="true" onclick={() => preset = "youtube"}>YouTube</button>
+      {:else}
+        <button aria-pressed="false" onclick={() => preset = "youtube"}>YouTube</button>
+      {/if}
+      {#if preset === "shorts"}
+        <button aria-pressed="true" onclick={() => preset = "shorts"}>Shorts</button>
+      {:else}
+        <button aria-pressed="false" onclick={() => preset = "shorts"}>Shorts</button>
+      {/if}
+      {#if preset === "tiktok"}
+        <button aria-pressed="true" onclick={() => preset = "tiktok"}>TikTok</button>
+      {:else}
+        <button aria-pressed="false" onclick={() => preset = "tiktok"}>TikTok</button>
+      {/if}
+    </div>
+    {#if preset === "youtube"}
+      <p class="spec"><strong>1920×1080</strong> · landscape · letterbox · 30 fps</p>
+    {:else if preset === "shorts"}
+      <p class="spec"><strong>1080×1920</strong> · portrait · fill the frame · 30 fps</p>
+    {:else}
+      <p class="spec"><strong>1080×1920</strong> · portrait · fill the frame · 30 fps</p>
+    {/if}
+  </div>
+  <div class="stage" aria-hidden="true">
+    {#if preset === "youtube"}
+      <div class="monitor wide"><span>16:9</span></div>
+    {:else}
+      <div class="monitor tall"><span>9:16</span></div>
+    {/if}
+  </div>
+</section>
+
+<section class="start">
+  <h2>Build from the source</h2>
+  <pre><code>git clone https://github.com/nicholas-johnson/smidio
+cd smidio
+swift run smidio project create demo --preset youtube</code></pre>
+</section>
+
+<script>
+  let preset = $state("youtube");
+</script>
