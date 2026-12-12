@@ -1,0 +1,8 @@
+<title>Not found</title>
+
+<section class="miss">
+  <p class="kicker">404</p>
+  <h1>That page is not in the cut.</h1>
+  <p>The guide covers the project folder, the timeline, and the commands.</p>
+  <p class="actions"><a class="button" href="/">Back home</a> <a class="button quiet" href="/guide">Read the guide</a></p>
+</section>

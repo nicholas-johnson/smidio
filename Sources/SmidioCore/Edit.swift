@@ -1,7 +1,7 @@
 import Foundation
 
 public enum MediaKind: Equatable, Sendable {
-    case video(duration: Double)
+    case video(duration: Double, hasAudio: Bool)
     case image(width: Int, height: Int)
 }
 
@@ -26,6 +26,7 @@ public enum Edit: Sendable {
     case reorder(id: String, index: Int)
     case split(id: String, at: Double)
     case remove(id: String)
+    case detachAudio(id: String)
     case setPreset(Preset)
     case setLayout(FrameLayout)
 }
@@ -69,6 +70,8 @@ public enum TimelineEditor {
                     timeline.video.insert(clip, at: dest)
                 }
                 return ApplyResult(createdIDs: [clip.id])
+            case .audio:
+                throw SmidioError.io("Detach a video clip to put sound on the audio lane.")
             case .overlay:
                 guard case .image(let width, let height) = kind else {
                     throw SmidioError.imagesOnlyOnOverlay(relative)
@@ -103,7 +106,7 @@ public enum TimelineEditor {
                 let kind = try await media.kind(of: existing.media)
                 var clip = existing
                 let limit: Double?
-                if case .video(let mediaDuration) = kind {
+                if case .video(let mediaDuration, _) = kind {
                     limit = usableMediaDuration(mediaDuration, fps: fps)
                 } else {
                     limit = nil
@@ -120,6 +123,32 @@ public enum TimelineEditor {
                 write(clip, at: located, in: &timeline)
                 return ApplyResult()
             }
+            if let index = timeline.audio.firstIndex(where: { $0.id == id }) {
+                var clip = timeline.audio[index]
+                let kind = try await media.kind(of: clip.media)
+                let limit: Double?
+                if case .video(let mediaDuration, _) = kind {
+                    limit = usableMediaDuration(mediaDuration, fps: fps)
+                } else {
+                    limit = nil
+                }
+                let oldIn = clip.sourceIn
+                if let sourceIn {
+                    clip.sourceIn = Timebase.snap(sourceIn, fps: fps)
+                }
+                if let sourceOut {
+                    clip.sourceOut = Timebase.snap(sourceOut, fps: fps)
+                } else if let duration {
+                    clip.sourceOut = Timebase.snap(clip.sourceIn + duration, fps: fps)
+                }
+                var probe = VideoClip(id: clip.id, media: clip.media, sourceIn: clip.sourceIn, sourceOut: clip.sourceOut)
+                try validateVideoRange(&probe, limit: limit, fps: fps)
+                clip.sourceIn = probe.sourceIn
+                clip.sourceOut = probe.sourceOut
+                clip.start = Timebase.snap(max(0, clip.start + (probe.sourceIn - oldIn)), fps: fps)
+                timeline.audio[index] = clip
+                return ApplyResult()
+            }
             if let index = timeline.overlay.firstIndex(where: { $0.id == id }) {
                 guard let duration else {
                     throw SmidioError.io("Overlay trim needs a duration.")
@@ -130,9 +159,29 @@ public enum TimelineEditor {
             throw SmidioError.clipNotFound(id)
 
         case let .shift(id, start, duration):
+            if let index = timeline.audio.firstIndex(where: { $0.id == id }) {
+                timeline.audio[index].start = Timebase.snap(max(0, start), fps: fps)
+                if let duration {
+                    let length = try positiveDuration(duration, fps: fps)
+                    var clip = timeline.audio[index]
+                    clip.sourceOut = Timebase.snap(clip.sourceIn + length, fps: fps)
+                    let kind = try await media.kind(of: clip.media)
+                    let limit: Double?
+                    if case .video(let mediaDuration, _) = kind {
+                        limit = usableMediaDuration(mediaDuration, fps: fps)
+                    } else {
+                        limit = nil
+                    }
+                    var probe = VideoClip(id: clip.id, media: clip.media, sourceIn: clip.sourceIn, sourceOut: clip.sourceOut)
+                    try validateVideoRange(&probe, limit: limit, fps: fps)
+                    clip.sourceOut = probe.sourceOut
+                    timeline.audio[index] = clip
+                }
+                return ApplyResult()
+            }
             guard let index = timeline.overlay.firstIndex(where: { $0.id == id }) else {
                 if lane(of: id, in: timeline) != nil {
-                    throw SmidioError.notOverlayClip(id)
+                    throw SmidioError.io("Clip \(id) stays with the picture. Detach its audio to move the sound.")
                 }
                 throw SmidioError.clipNotFound(id)
             }
@@ -144,7 +193,7 @@ public enum TimelineEditor {
 
         case let .place(id, x, y, width, height):
             guard let index = timeline.overlay.firstIndex(where: { $0.id == id }) else {
-                if lane(of: id, in: timeline) != nil {
+                if lane(of: id, in: timeline) != nil || timeline.audio.contains(where: { $0.id == id }) {
                     throw SmidioError.notOverlayClip(id)
                 }
                 throw SmidioError.clipNotFound(id)
@@ -158,7 +207,7 @@ public enum TimelineEditor {
 
         case let .reorder(id, index):
             guard let located = lane(of: id, in: timeline) else {
-                if timeline.overlay.contains(where: { $0.id == id }) {
+                if timeline.overlay.contains(where: { $0.id == id }) || timeline.audio.contains(where: { $0.id == id }) {
                     throw SmidioError.notVideoTrackClip(id)
                 }
                 throw SmidioError.clipNotFound(id)
@@ -172,7 +221,7 @@ public enum TimelineEditor {
 
         case let .split(id, at):
             guard let located = lane(of: id, in: timeline) else {
-                if timeline.overlay.contains(where: { $0.id == id }) {
+                if timeline.overlay.contains(where: { $0.id == id }) || timeline.audio.contains(where: { $0.id == id }) {
                     throw SmidioError.notVideoTrackClip(id)
                 }
                 throw SmidioError.clipNotFound(id)
@@ -189,13 +238,15 @@ public enum TimelineEditor {
                 id: clip.id,
                 media: clip.media,
                 sourceIn: clip.sourceIn,
-                sourceOut: Timebase.seconds(sourceCutFrame, fps: fps)
+                sourceOut: Timebase.seconds(sourceCutFrame, fps: fps),
+                attached: clip.attached
             )
             let right = VideoClip(
                 id: nextID(prefix: "c", existing: allIDs(timeline)),
                 media: clip.media,
                 sourceIn: Timebase.seconds(sourceCutFrame, fps: fps),
-                sourceOut: clip.sourceOut
+                sourceOut: clip.sourceOut,
+                attached: clip.attached
             )
             var clips = laneClips(located.track, in: timeline)
             clips[located.index] = left
@@ -214,7 +265,40 @@ public enum TimelineEditor {
                 timeline.overlay.remove(at: index)
                 return ApplyResult()
             }
+            if let index = timeline.audio.firstIndex(where: { $0.id == id }) {
+                timeline.audio.remove(at: index)
+                return ApplyResult()
+            }
             throw SmidioError.clipNotFound(id)
+
+        case let .detachAudio(id):
+            guard let located = lane(of: id, in: timeline) else {
+                if timeline.overlay.contains(where: { $0.id == id }) || timeline.audio.contains(where: { $0.id == id }) {
+                    throw SmidioError.notVideoTrackClip(id)
+                }
+                throw SmidioError.clipNotFound(id)
+            }
+            var clip = clip(at: located, in: timeline)
+            guard clip.attached else { throw SmidioError.audioAlreadyDetached(id) }
+            let kind = try await media.kind(of: clip.media)
+            switch kind {
+            case .image:
+                throw SmidioError.noAudio(id)
+            case .video(_, let hasAudio):
+                guard hasAudio else { throw SmidioError.noAudio(id) }
+            }
+            guard let span = timeline.span(id: id) else { throw SmidioError.clipNotFound(id) }
+            let sound = AudioClip(
+                id: nextID(prefix: "a", existing: allIDs(timeline)),
+                media: clip.media,
+                sourceIn: clip.sourceIn,
+                sourceOut: clip.sourceOut,
+                start: span.start
+            )
+            clip.attached = false
+            write(clip, at: located, in: &timeline)
+            timeline.audio.append(sound)
+            return ApplyResult(createdIDs: [sound.id])
 
         case let .setPreset(preset):
             timeline.preset = preset
@@ -274,7 +358,7 @@ public enum TimelineEditor {
         let out: Double
         let limit: Double?
         switch kind {
-        case .video(let mediaDuration):
+        case .video(let mediaDuration, _):
             limit = usableMediaDuration(mediaDuration, fps: fps)
             if let sourceOut {
                 out = Timebase.snap(sourceOut, fps: fps)
@@ -353,10 +437,15 @@ public enum TimelineEditor {
             timeline.overlay[index].start = Timebase.snap(max(0, timeline.overlay[index].start), fps: fps)
             timeline.overlay[index].duration = Timebase.snap(timeline.overlay[index].duration, fps: fps)
         }
+        for index in timeline.audio.indices {
+            timeline.audio[index].start = Timebase.snap(max(0, timeline.audio[index].start), fps: fps)
+            timeline.audio[index].sourceIn = Timebase.snap(timeline.audio[index].sourceIn, fps: fps)
+            timeline.audio[index].sourceOut = Timebase.snap(timeline.audio[index].sourceOut, fps: fps)
+        }
     }
 
     private static func allIDs(_ timeline: Timeline) -> Set<String> {
-        Set(timeline.video.map(\.id) + timeline.split.map(\.id) + timeline.overlay.map(\.id))
+        Set(timeline.video.map(\.id) + timeline.split.map(\.id) + timeline.overlay.map(\.id) + timeline.audio.map(\.id))
     }
 
     private static func nextID(prefix: String, existing: Set<String>) -> String {

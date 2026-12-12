@@ -11,6 +11,7 @@ struct SmidioApp: App {
 
     init() {
         NSApplication.shared.setActivationPolicy(.regular)
+        AppIcon.install()
     }
 
     var body: some Scene {
@@ -26,6 +27,11 @@ struct SmidioApp: App {
                 }
                 .keyboardShortcut("s", modifiers: [])
                 .disabled(model.project == nil)
+                Button("Detach Audio") {
+                    Task { await model.detachSelectedAudio() }
+                }
+                .keyboardShortcut("d", modifiers: [])
+                .disabled(!model.canDetachAudio)
                 Button("Delete Clip") {
                     Task { await model.deleteSelected() }
                 }
@@ -214,7 +220,7 @@ struct EditorView: View {
             PreviewPane(model: model)
             transport
             TimelineView(model: model)
-                .frame(height: model.project?.timeline.layout == .split ? 300 : 236)
+                .frame(height: model.project?.timeline.layout == .split ? 364 : 300)
         }
         .background(editorBackground)
         .navigationTitle(windowTitle)
@@ -269,6 +275,9 @@ struct EditorView: View {
             timelineMenu
             Button("Import") { importMedia() }
             Button("Split") { Task { await model.splitAtPlayhead() } }
+            Button("Detach Audio") { Task { await model.detachSelectedAudio() } }
+                .disabled(!model.canDetachAudio)
+                .help("Pull this clip's sound onto the audio lane.")
             Button(model.project?.timeline.layout == .split ? "One Frame" : "Split Screen") {
                 let next: FrameLayout = model.project?.timeline.layout == .split ? .single : .split
                 Task { await model.perform(.setLayout(next), name: "Layout") }

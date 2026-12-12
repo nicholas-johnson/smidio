@@ -1,0 +1,24 @@
+import AVFoundation
+import Foundation
+
+public enum AudioExtract {
+    /// Writes the asset's audio as an m4a the speech engine can open. Video containers stay closed.
+    public static func writeM4A(from source: URL, to destination: URL) async throws {
+        let asset = AVURLAsset(url: source)
+        let tracks = try await asset.loadTracks(withMediaType: .audio)
+        guard !tracks.isEmpty else {
+            throw SmidioError.io("\(source.lastPathComponent) has no audio to transcribe.")
+        }
+        if FileManager.default.fileExists(atPath: destination.path) {
+            try FileManager.default.removeItem(at: destination)
+        }
+        guard let session = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetAppleM4A) else {
+            throw SmidioError.io("Could not read audio from \(source.lastPathComponent).")
+        }
+        do {
+            try await session.export(to: destination, as: .m4a)
+        } catch {
+            throw SmidioError.io(error.localizedDescription)
+        }
+    }
+}

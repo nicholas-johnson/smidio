@@ -181,6 +181,22 @@ final class EditorModel {
         self.selectedID = nil
     }
 
+    var canDetachAudio: Bool {
+        guard let clip = selectedPictureClip else { return false }
+        guard clip.attached else { return false }
+        return !MediaPaths.isImageExtension(URL(fileURLWithPath: clip.media))
+    }
+
+    func detachSelectedAudio() async {
+        guard let id = selectedID else { return }
+        await perform(.detachAudio(id: id), name: "Detach Audio")
+    }
+
+    private var selectedPictureClip: VideoClip? {
+        guard let id = selectedID, let timeline = project?.timeline else { return nil }
+        return timeline.video.first { $0.id == id } ?? timeline.split.first { $0.id == id }
+    }
+
     func addTimeline(name: String, preset: Preset) async {
         guard var current = project else { return }
         player.pause()

@@ -4,6 +4,7 @@ public enum Track: String, Codable, Sendable, Equatable {
     case video
     case split
     case overlay
+    case audio
 }
 
 public struct VideoClip: Codable, Equatable, Identifiable, Sendable {
@@ -11,17 +12,65 @@ public struct VideoClip: Codable, Equatable, Identifiable, Sendable {
     public var media: String
     public var sourceIn: Double
     public var sourceOut: Double
+    /// When false, the clip's sound has been pulled onto the audio lane.
+    public var attached: Bool
 
-    public init(id: String, media: String, sourceIn: Double, sourceOut: Double) {
+    public init(id: String, media: String, sourceIn: Double, sourceOut: Double, attached: Bool = true) {
         self.id = id
         self.media = media
         self.sourceIn = sourceIn
         self.sourceOut = sourceOut
+        self.attached = attached
     }
 
     enum CodingKeys: String, CodingKey {
         case id
         case media
+        case sourceIn = "in"
+        case sourceOut = "out"
+        case attached
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        media = try container.decode(String.self, forKey: .media)
+        sourceIn = try container.decode(Double.self, forKey: .sourceIn)
+        sourceOut = try container.decode(Double.self, forKey: .sourceOut)
+        attached = try container.decodeIfPresent(Bool.self, forKey: .attached) ?? true
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(id, forKey: .id)
+        try container.encode(media, forKey: .media)
+        try container.encode(sourceIn, forKey: .sourceIn)
+        try container.encode(sourceOut, forKey: .sourceOut)
+        if !attached {
+            try container.encode(false, forKey: .attached)
+        }
+    }
+}
+
+public struct AudioClip: Codable, Equatable, Identifiable, Sendable {
+    public var id: String
+    public var media: String
+    public var sourceIn: Double
+    public var sourceOut: Double
+    public var start: Double
+
+    public init(id: String, media: String, sourceIn: Double, sourceOut: Double, start: Double) {
+        self.id = id
+        self.media = media
+        self.sourceIn = sourceIn
+        self.sourceOut = sourceOut
+        self.start = start
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case media
+        case start
         case sourceIn = "in"
         case sourceOut = "out"
     }
@@ -84,6 +133,7 @@ public struct Timeline: Codable, Equatable, Sendable {
     public var video: [VideoClip]
     public var split: [VideoClip]
     public var overlay: [OverlayClip]
+    public var audio: [AudioClip]
 
     public init(
         version: Int = 1,
@@ -92,7 +142,8 @@ public struct Timeline: Codable, Equatable, Sendable {
         layout: FrameLayout = .single,
         video: [VideoClip] = [],
         split: [VideoClip] = [],
-        overlay: [OverlayClip] = []
+        overlay: [OverlayClip] = [],
+        audio: [AudioClip] = []
     ) {
         self.version = version
         self.name = name
@@ -101,6 +152,7 @@ public struct Timeline: Codable, Equatable, Sendable {
         self.video = video
         self.split = split
         self.overlay = overlay
+        self.audio = audio
     }
 
     public func spans() -> [ClipSpan] {
@@ -108,6 +160,18 @@ public struct Timeline: Codable, Equatable, Sendable {
         var result: [ClipSpan] = []
         result.append(contentsOf: laneSpans(video, track: .video, fps: fps))
         result.append(contentsOf: laneSpans(split, track: .split, fps: fps))
+        for clip in audio {
+            let startFrame = Timebase.frames(clip.start, fps: fps)
+            let length = max(0, Timebase.frames(clip.sourceOut, fps: fps) - Timebase.frames(clip.sourceIn, fps: fps))
+            result.append(
+                ClipSpan(
+                    id: clip.id,
+                    track: .audio,
+                    start: Timebase.seconds(startFrame, fps: fps),
+                    end: Timebase.seconds(startFrame + length, fps: fps)
+                )
+            )
+        }
         for clip in overlay {
             let startFrame = Timebase.frames(clip.start, fps: fps)
             let endFrame = Timebase.frames(clip.start + clip.duration, fps: fps)
@@ -128,8 +192,9 @@ public struct Timeline: Codable, Equatable, Sendable {
         let placed = spans()
         let videoEnd = placed.filter { $0.track == .video }.map(\.end).max() ?? 0
         let splitEnd = layout == .split ? (placed.filter { $0.track == .split }.map(\.end).max() ?? 0) : 0
+        let audioEnd = placed.filter { $0.track == .audio }.map(\.end).max() ?? 0
         let overlayEnd = overlay.map { Timebase.snap($0.start + $0.duration, fps: fps) }.max() ?? 0
-        return max(videoEnd, splitEnd, overlayEnd)
+        return max(videoEnd, splitEnd, audioEnd, overlayEnd)
     }
 
     private func laneSpans(_ clips: [VideoClip], track: Track, fps: Int) -> [ClipSpan] {
@@ -152,6 +217,7 @@ public struct Timeline: Codable, Equatable, Sendable {
     public func mediaPath(id: String) -> String? {
         video.first { $0.id == id }?.media
             ?? split.first { $0.id == id }?.media
+            ?? audio.first { $0.id == id }?.media
             ?? overlay.first { $0.id == id }?.media
     }
 
@@ -163,6 +229,7 @@ public struct Timeline: Codable, Equatable, Sendable {
         case video
         case split
         case overlay
+        case audio
     }
 
     public init(from decoder: Decoder) throws {
@@ -174,6 +241,7 @@ public struct Timeline: Codable, Equatable, Sendable {
         video = try container.decodeIfPresent([VideoClip].self, forKey: .video) ?? []
         split = try container.decodeIfPresent([VideoClip].self, forKey: .split) ?? []
         overlay = try container.decodeIfPresent([OverlayClip].self, forKey: .overlay) ?? []
+        audio = try container.decodeIfPresent([AudioClip].self, forKey: .audio) ?? []
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -185,6 +253,7 @@ public struct Timeline: Codable, Equatable, Sendable {
         try container.encode(video, forKey: .video)
         try container.encode(split, forKey: .split)
         try container.encode(overlay, forKey: .overlay)
+        try container.encode(audio, forKey: .audio)
     }
 }
 

@@ -1,6 +1,7 @@
 import ArgumentParser
 import Foundation
 import SmidioCore
+import SmidioSpeech
 
 extension Preset: ExpressibleByArgument {}
 extension Track: ExpressibleByArgument {}
@@ -17,6 +18,7 @@ struct SmidioCLI: AsyncParsableCommand {
             LayoutCommand.self,
             ImportCommand.self,
             ClipsCommand.self,
+            TranscriptCommand.self,
             ExportCommand.self,
         ]
     )
@@ -95,7 +97,7 @@ struct ClipsCommand: AsyncParsableCommand {
         commandName: "clips",
         abstract: "List or edit clips.",
         subcommands: [
-            List.self, Add.self, Trim.self, Reorder.self, Shift.self, Place.self, Split.self, Remove.self,
+            List.self, Add.self, Trim.self, Reorder.self, Shift.self, Place.self, Split.self, Detach.self, Remove.self,
         ],
         defaultSubcommand: List.self
     )
@@ -145,7 +147,9 @@ struct ClipsCommand: AsyncParsableCommand {
     }
 
     struct Trim: AsyncParsableCommand {
-        static let configuration = CommandConfiguration(abstract: "Trim a video clip, or set an overlay's duration.")
+        static let configuration = CommandConfiguration(
+            abstract: "Trim a video clip, detached audio, or set an overlay's duration."
+        )
 
         @OptionGroup var options: ProjectOptions
         @Argument var id: String
@@ -182,7 +186,7 @@ struct ClipsCommand: AsyncParsableCommand {
     }
 
     struct Shift: AsyncParsableCommand {
-        static let configuration = CommandConfiguration(abstract: "Move an overlay in time.")
+        static let configuration = CommandConfiguration(abstract: "Move an overlay, or move detached audio along the timeline.")
 
         @OptionGroup var options: ProjectOptions
         @Argument var id: String
@@ -232,6 +236,23 @@ struct ClipsCommand: AsyncParsableCommand {
             await runCommand {
                 var project = try ProjectStore.open(at: options.url())
                 let result = try await ProjectStore.apply(.split(id: id, at: at), to: &project)
+                return try JSONResult.success(project: project, createdIDs: result.createdIDs)
+            }
+        }
+    }
+
+    struct Detach: AsyncParsableCommand {
+        static let configuration = CommandConfiguration(
+            abstract: "Pull a video clip's sound onto the audio lane. The picture stays put."
+        )
+
+        @OptionGroup var options: ProjectOptions
+        @Argument var id: String
+
+        func run() async throws {
+            await runCommand {
+                var project = try ProjectStore.open(at: options.url())
+                let result = try await ProjectStore.apply(.detachAudio(id: id), to: &project)
                 return try JSONResult.success(project: project, createdIDs: result.createdIDs)
             }
         }
@@ -335,6 +356,41 @@ struct LayoutCommand: AsyncParsableCommand {
             var project = try ProjectStore.open(at: options.url())
             let result = try await ProjectStore.apply(.setLayout(layout), to: &project)
             return try JSONResult.success(project: project, createdIDs: result.createdIDs)
+        }
+    }
+}
+
+struct TranscriptCommand: AsyncParsableCommand {
+    static let configuration = CommandConfiguration(
+        commandName: "transcript",
+        abstract: "Transcribe speech. Word times are seconds you can pass to clips split and trim."
+    )
+
+    @OptionGroup var options: ProjectOptions
+
+    @Option(help: "Transcribe one video or split clip.")
+    var clip: String?
+
+    @Option(help: "Transcribe one project file, such as media/clip.mp4.")
+    var media: String?
+
+    @Option(help: "base, small, tiny, or an openai_whisper name. Defaults to base.")
+    var model: String?
+
+    @Option(help: "Language code, such as en. Defaults to automatic detection.")
+    var language: String?
+
+    func run() async throws {
+        await runCommand {
+            let project = try ProjectStore.open(at: options.url())
+            let transcript = try await TranscriptService.transcribe(
+                project: project,
+                clipID: clip,
+                media: media,
+                model: model,
+                language: language
+            )
+            return try transcript.json()
         }
     }
 }

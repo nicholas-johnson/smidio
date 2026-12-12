@@ -36,9 +36,9 @@ final class TimelineEditorTests: XCTestCase {
 
     func testMagneticReorderTrimSplitAndOverlayClamp() async throws {
         let media = MemoryCatalog(items: [
-            "media/a.mp4": .video(duration: 2),
-            "media/b.mp4": .video(duration: 2),
-            "media/c.mp4": .video(duration: 2),
+            "media/a.mp4": .video(duration: 2, hasAudio: true),
+            "media/b.mp4": .video(duration: 2, hasAudio: true),
+            "media/c.mp4": .video(duration: 2, hasAudio: true),
             "media/logo.png": .image(width: 200, height: 100),
         ])
         var timeline = Timeline(name: "Cut", preset: .youtube)
@@ -101,6 +101,81 @@ final class TimelineEditorTests: XCTestCase {
             XCTFail("Videos do not belong on the overlay track.")
         } catch SmidioError.imagesOnlyOnOverlay {
         }
+    }
+
+    func testDetachAudioFreesTheSoundFromThePicture() async throws {
+        let media = MemoryCatalog(items: [
+            "media/talk.mp4": .video(duration: 4, hasAudio: true),
+            "media/silent.mp4": .video(duration: 2, hasAudio: false),
+            "media/logo.png": .image(width: 20, height: 10),
+        ])
+        var timeline = Timeline(name: "Cut", preset: .youtube)
+        _ = try await TimelineEditor.apply(
+            .add(track: .video, media: "media/talk.mp4", sourceIn: 0, sourceOut: 2, duration: nil, index: nil, start: nil),
+            to: &timeline,
+            media: media
+        )
+        let detached = try await TimelineEditor.apply(.detachAudio(id: "c1"), to: &timeline, media: media)
+        XCTAssertEqual(detached.createdIDs, ["a1"])
+        XCTAssertFalse(timeline.video[0].attached)
+        XCTAssertEqual(timeline.audio.map(\.id), ["a1"])
+        XCTAssertEqual(timeline.audio[0].start, 0)
+        XCTAssertEqual(timeline.audio[0].sourceIn, 0)
+        XCTAssertEqual(timeline.audio[0].sourceOut, 2)
+        XCTAssertEqual(timeline.span(id: "c1")?.start, 0)
+
+        _ = try await TimelineEditor.apply(.shift(id: "a1", start: 0.5, duration: nil), to: &timeline, media: media)
+        XCTAssertEqual(timeline.audio[0].start, 0.5)
+        XCTAssertEqual(timeline.span(id: "c1")?.start, 0)
+        XCTAssertEqual(timeline.duration, 2.5, accuracy: 0.001)
+
+        _ = try await TimelineEditor.apply(
+            .trim(id: "a1", sourceIn: 0.5, sourceOut: nil, duration: nil),
+            to: &timeline,
+            media: media
+        )
+        XCTAssertEqual(timeline.audio[0].sourceIn, 0.5)
+        XCTAssertEqual(timeline.audio[0].start, 1)
+        let audioEnd = try XCTUnwrap(timeline.span(id: "a1")).end
+        XCTAssertEqual(audioEnd, 2.5, accuracy: 0.001)
+
+        do {
+            _ = try await TimelineEditor.apply(.detachAudio(id: "c1"), to: &timeline, media: media)
+            XCTFail("Detaching twice should fail.")
+        } catch SmidioError.audioAlreadyDetached {
+        }
+
+        _ = try await TimelineEditor.apply(
+            .add(track: .video, media: "media/silent.mp4", sourceIn: nil, sourceOut: nil, duration: 1, index: nil, start: nil),
+            to: &timeline,
+            media: media
+        )
+        do {
+            _ = try await TimelineEditor.apply(.detachAudio(id: "c2"), to: &timeline, media: media)
+            XCTFail("A silent clip has nothing to detach.")
+        } catch SmidioError.noAudio {
+        }
+
+        _ = try await TimelineEditor.apply(
+            .add(track: .video, media: "media/logo.png", sourceIn: nil, sourceOut: 1, duration: nil, index: nil, start: nil),
+            to: &timeline,
+            media: media
+        )
+        let stillID = try XCTUnwrap(timeline.video.last?.id)
+        do {
+            _ = try await TimelineEditor.apply(.detachAudio(id: stillID), to: &timeline, media: media)
+            XCTFail("A still has nothing to detach.")
+        } catch SmidioError.noAudio {
+        }
+
+        _ = try await TimelineEditor.apply(.remove(id: "a1"), to: &timeline, media: media)
+        XCTAssertTrue(timeline.audio.isEmpty)
+        XCTAssertFalse(timeline.video[0].attached)
+
+        let data = try TimelineJSON.data(timeline)
+        let decoded = try TimelineJSON.decode(data)
+        XCTAssertEqual(decoded.video[0].attached, false)
+        XCTAssertFalse(String(decoding: data, as: UTF8.self).contains("\"attached\" : true"))
     }
 
     func testFitTransformLetterboxesAndFillCrops() {
@@ -195,7 +270,7 @@ final class TimelineEditorTests: XCTestCase {
     }
 
     func testSplitScreenFollowsOrientation() async throws {
-        let media = MemoryCatalog(items: ["media/a.mp4": .video(duration: 2)])
+        let media = MemoryCatalog(items: ["media/a.mp4": .video(duration: 2, hasAudio: true)])
         var timeline = Timeline(name: "Cut", preset: .youtube)
         _ = try await TimelineEditor.apply(
             .add(track: .video, media: "media/a.mp4", sourceIn: nil, sourceOut: nil, duration: 1, index: nil, start: nil),
@@ -301,6 +376,41 @@ final class ExportTests: XCTestCase {
         XCTAssertEqual(spoken?.timeMapping.target.start.seconds ?? -1, 2, accuracy: 0.15)
         XCTAssertEqual(build.duration, 3, accuracy: 0.05)
         XCTAssertEqual(build.stills.first?.role, .base)
+    }
+
+    func testDetachedAudioCanSlideWithoutThePicture() async throws {
+        let scratch = try makeScratch()
+        defer { try? FileManager.default.removeItem(at: scratch) }
+        var project = try ProjectStore.create(at: scratch.appendingPathComponent("Edit"), preset: .youtube)
+        let movie = scratch.appendingPathComponent("tone.mov")
+        try await SolidMovie.write(
+            url: movie,
+            size: CGSize(width: 320, height: 240),
+            seconds: 1,
+            fps: 30,
+            red: 0,
+            green: 1,
+            blue: 0,
+            audio: true
+        )
+        let videoMedia = try ProjectStore.importMedia(from: movie, into: project)
+        _ = try await ProjectStore.apply(
+            .add(track: .video, media: videoMedia, sourceIn: nil, sourceOut: nil, duration: nil, index: nil, start: nil),
+            to: &project
+        )
+        let detached = try await ProjectStore.apply(.detachAudio(id: "c1"), to: &project)
+        XCTAssertEqual(detached.createdIDs, ["a1"])
+        _ = try await ProjectStore.apply(.shift(id: "a1", start: 0.5, duration: nil), to: &project)
+        let build = try await CompositionBuilder.build(project)
+        let tracks = build.composition.tracks(withMediaType: .audio)
+        XCTAssertEqual(tracks.count, 1)
+        let name = URL(fileURLWithPath: videoMedia).lastPathComponent
+        let spoken = tracks[0].segments.first { $0.sourceURL?.lastPathComponent == name }
+        XCTAssertEqual(spoken?.timeMapping.target.start.seconds ?? -1, 0.5, accuracy: 0.05)
+        let picture = try XCTUnwrap(build.composition.tracks(withMediaType: .video).first)
+        let frame = picture.segments.first { !$0.isEmpty }
+        XCTAssertEqual(frame?.timeMapping.target.start.seconds ?? -1, 0, accuracy: 0.05)
+        XCTAssertEqual(build.duration, 1.5, accuracy: 0.05)
     }
 
     func testExportBakesTheOverlayIntoTheTopLeft() async throws {

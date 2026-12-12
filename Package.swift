@@ -12,6 +12,7 @@ let package = Package(
     ],
     dependencies: [
         .package(url: "https://github.com/apple/swift-argument-parser", from: "1.5.0"),
+        .package(url: "https://github.com/argmaxinc/argmax-oss-swift.git", from: "1.1.1"),
     ],
     targets: [
         .target(
@@ -19,10 +20,20 @@ let package = Package(
             path: "Sources/SmidioCore",
             swiftSettings: [.swiftLanguageMode(.v5)]
         ),
+        .target(
+            name: "SmidioSpeech",
+            dependencies: [
+                "SmidioCore",
+                .product(name: "WhisperKit", package: "argmax-oss-swift"),
+            ],
+            path: "Sources/SmidioSpeech",
+            swiftSettings: [.swiftLanguageMode(.v5)]
+        ),
         .executableTarget(
             name: "smidio",
             dependencies: [
                 "SmidioCore",
+                "SmidioSpeech",
                 .product(name: "ArgumentParser", package: "swift-argument-parser"),
             ],
             path: "Sources/SmidioCLI",
@@ -30,7 +41,7 @@ let package = Package(
         ),
         .executableTarget(
             name: "smidio-mcp",
-            dependencies: ["SmidioCore"],
+            dependencies: ["SmidioCore", "SmidioSpeech"],
             path: "Sources/SmidioMCP",
             swiftSettings: [.swiftLanguageMode(.v5)]
         ),
@@ -38,6 +49,7 @@ let package = Package(
             name: "SmidioApp",
             dependencies: ["SmidioCore"],
             path: "Sources/SmidioApp",
+            resources: [.process("Resources/AppIcon.png")],
             swiftSettings: [.swiftLanguageMode(.v5)]
         ),
         .testTarget(

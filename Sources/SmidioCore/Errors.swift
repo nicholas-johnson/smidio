@@ -10,6 +10,8 @@ public enum SmidioError: Error, Equatable, CustomStringConvertible {
     case imagesOnlyOnOverlay(String)
     case notVideoTrackClip(String)
     case notOverlayClip(String)
+    case noAudio(String)
+    case audioAlreadyDetached(String)
     case timeOutOfRange
     case splitNotInsideClip
     case emptyTimeline
@@ -36,6 +38,10 @@ public enum SmidioError: Error, Equatable, CustomStringConvertible {
             "Clip \(id) is not on the video track."
         case .notOverlayClip(let id):
             "Clip \(id) is not on the overlay track."
+        case .noAudio(let id):
+            "Clip \(id) has no audio to detach."
+        case .audioAlreadyDetached(let id):
+            "Audio is already detached from \(id)."
         case .timeOutOfRange:
             "That time is outside the clip."
         case .splitNotInsideClip:

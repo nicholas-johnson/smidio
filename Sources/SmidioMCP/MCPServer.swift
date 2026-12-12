@@ -1,5 +1,6 @@
 import Foundation
 import SmidioCore
+import SmidioSpeech
 
 @main
 struct SmidioMCP {
@@ -88,6 +89,16 @@ struct MCPServer {
         case "clips_list":
             let project = try ProjectStore.open(at: try projectURL(args))
             return try JSONResult.success(project: project)
+        case "transcript":
+            let project = try ProjectStore.open(at: try projectURL(args))
+            let transcript = try await TranscriptService.transcribe(
+                project: project,
+                clipID: optionalString(args["clip"]),
+                media: optionalString(args["media"]),
+                model: optionalString(args["model"]),
+                language: optionalString(args["language"])
+            )
+            return try transcript.json()
         case "clips_add":
             var project = try ProjectStore.open(at: try projectURL(args))
             let track = try requiredTrack(args["track"])
@@ -152,6 +163,13 @@ struct MCPServer {
             var project = try ProjectStore.open(at: try projectURL(args))
             let result = try await ProjectStore.apply(
                 .split(id: try requiredString(args, "id"), at: try requiredDouble(args, "at")),
+                to: &project
+            )
+            return try JSONResult.success(project: project, createdIDs: result.createdIDs)
+        case "clips_detach":
+            var project = try ProjectStore.open(at: try projectURL(args))
+            let result = try await ProjectStore.apply(
+                .detachAudio(id: try requiredString(args, "id")),
                 to: &project
             )
             return try JSONResult.success(project: project, createdIDs: result.createdIDs)
@@ -232,6 +250,18 @@ struct MCPServer {
                 ["project"]
             ),
             tool(
+                "transcript",
+                "Transcribe speech into words with precise timecodes. start and end are timeline seconds; pass start to clips_split at, or to clips_shift for a detached audio clip. in and out are source seconds; pass them to clips_trim or clips_add. timecode and endTimecode are HH:MM:SS:FF at the timeline frame rate, the frame those seconds snap to. Word edges are aligned to about 10 milliseconds. utterances group words into phrases with the same fields. Omit clip and media to transcribe every clip that plays sound, including detached audio. The first call downloads the speech model.",
+                [
+                    "project": stringProp("Absolute path of the project folder."),
+                    "clip": stringProp("Transcribe one video, split, or detached audio clip."),
+                    "media": stringProp("Transcribe one project file, such as media/clip.mp4. File times when it is not on the timeline."),
+                    "model": stringProp("base, small, tiny, or an openai_whisper-* name. Defaults to base."),
+                    "language": stringProp("Language code such as en. Defaults to automatic detection."),
+                ],
+                ["project"]
+            ),
+            tool(
                 "clips_add",
                 "Add a file that already lives in media/. Video files go on the video track. Images can go on either track. Overlay images get a default rectangle.",
                 [
@@ -248,7 +278,7 @@ struct MCPServer {
             ),
             tool(
                 "clips_trim",
-                "Trim a video clip's source in and out, or set an overlay duration.",
+                "Trim a video clip, a detached audio clip, or set an overlay duration. Trimming the in point of detached audio keeps the rest of the sound where it is.",
                 [
                     "project": stringProp("Absolute path of the project folder."),
                     "id": stringProp("Clip id."),
@@ -270,10 +300,10 @@ struct MCPServer {
             ),
             tool(
                 "clips_shift",
-                "Move an overlay along the timeline.",
+                "Move an overlay, or move a detached audio clip, along the timeline.",
                 [
                     "project": stringProp("Absolute path of the project folder."),
-                    "id": stringProp("Overlay clip id."),
+                    "id": stringProp("Overlay clip id, or a detached audio clip id such as a1."),
                     "start": numberProp("New start time, in seconds."),
                     "duration": numberProp("Optional new duration, in seconds."),
                 ],
@@ -303,8 +333,17 @@ struct MCPServer {
                 ["project", "id", "at"]
             ),
             tool(
+                "clips_detach",
+                "Detach a video clip's sound onto the audio lane. The picture stays. Move or trim the new audio clip on its own, or remove it to silence the clip.",
+                [
+                    "project": stringProp("Absolute path of the project folder."),
+                    "id": stringProp("Video clip id."),
+                ],
+                ["project", "id"]
+            ),
+            tool(
                 "clips_remove",
-                "Remove a clip from either track.",
+                "Remove a clip from the video, split, overlay, or audio lane.",
                 [
                     "project": stringProp("Absolute path of the project folder."),
                     "id": stringProp("Clip id."),

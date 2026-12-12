@@ -1,3 +1,7 @@
+<script>
+  let preset = $state("youtube");
+</script>
+
 <title>Smidio</title>
 
 <section class="hero">
@@ -72,7 +76,3 @@
 cd smidio
 swift run smidio project create demo --preset youtube</code></pre>
 </section>
-
-<script>
-  let preset = $state("youtube");
-</script>

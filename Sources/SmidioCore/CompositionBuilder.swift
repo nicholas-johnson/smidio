@@ -53,6 +53,13 @@ public enum CompositionBuilder {
                 loaded[clip.media] = try await loadVideo(url)
             }
         }
+        for clip in timeline.audio where loaded[clip.media] == nil {
+            if MediaPaths.isImageExtension(URL(fileURLWithPath: clip.media)) {
+                throw SmidioError.noAudio(clip.id)
+            }
+            let url = try MediaPaths.resolve(clip.media, root: project.root)
+            loaded[clip.media] = try await loadVideo(url)
+        }
 
         let composition = AVMutableComposition()
         var blank: Blank?
@@ -74,7 +81,7 @@ public enum CompositionBuilder {
         }
 
         let covered = paneFrames.max() ?? 0
-        let totalFrames = max(covered, overlayFrames)
+        let totalFrames = max(covered, overlayFrames, audioEndFrame(timeline.audio, fps: fps))
         guard totalFrames > 0 else { throw SmidioError.emptyTimeline }
         if totalFrames > covered {
             if blank == nil {
@@ -110,6 +117,8 @@ public enum CompositionBuilder {
                 )
             )
         }
+
+        try await insertDetachedAudio(timeline: timeline, composition: composition, loaded: loaded)
 
         let videoComposition = AVMutableVideoComposition()
         videoComposition.renderSize = canvas
@@ -190,7 +199,9 @@ public enum CompositionBuilder {
         let placements = placements(for: plan.clips, fps: fps)
         guard !placements.isEmpty else { return 0 }
         let paneNeedsAudio = placements.contains { placement in
-            !placement.isImage && loaded[placement.clip.media]?.audioTrack != nil
+            placement.clip.attached
+                && !placement.isImage
+                && loaded[placement.clip.media]?.audioTrack != nil
         }
         guard let compositionVideo = composition.addMutableTrack(
             withMediaType: .video,
@@ -266,7 +277,7 @@ public enum CompositionBuilder {
                     compositionVideo.scaleTimeRange(CMTimeRange(start: at, duration: sourceRange.duration), toDuration: wanted)
                 }
                 if paneNeedsAudio, let compositionAudio {
-                    if let audio = source.audioTrack {
+                    if placement.clip.attached, let audio = source.audioTrack {
                         let audioRange = (try? await audio.load(.timeRange))?.intersection(requested) ?? sourceRange
                         if audioRange.isValid, audioRange.duration.seconds > 0 {
                             do {
@@ -369,6 +380,52 @@ public enum CompositionBuilder {
         var startFrame: Int
         var length: Int
         var isImage: Bool
+    }
+
+    private static func audioEndFrame(_ clips: [AudioClip], fps: Int) -> Int {
+        var end = 0
+        for clip in clips {
+            let length = max(0, Timebase.frames(clip.sourceOut, fps: fps) - Timebase.frames(clip.sourceIn, fps: fps))
+            let start = Timebase.frames(clip.start, fps: fps)
+            end = max(end, start + length)
+        }
+        return end
+    }
+
+    private static func insertDetachedAudio(
+        timeline: Timeline,
+        composition: AVMutableComposition,
+        loaded: [String: LoadedVideo]
+    ) async throws {
+        let fps = timeline.preset.fps
+        for clip in timeline.audio {
+            let length = Timebase.frames(clip.sourceOut, fps: fps) - Timebase.frames(clip.sourceIn, fps: fps)
+            guard length > 0 else { continue }
+            guard let source = loaded[clip.media] else { throw SmidioError.mediaNotFound(clip.media) }
+            guard let audio = source.audioTrack else { throw SmidioError.noAudio(clip.id) }
+            guard let track = composition.addMutableTrack(
+                withMediaType: .audio,
+                preferredTrackID: kCMPersistentTrackID_Invalid
+            ) else {
+                throw SmidioError.io("Could not create an audio track.")
+            }
+            let at = cm(Timebase.frames(clip.start, fps: fps), fps: fps)
+            let wanted = cm(length, fps: fps)
+            let trackRange = try await audio.load(.timeRange)
+            let requested = CMTimeRange(start: cm(Timebase.frames(clip.sourceIn, fps: fps), fps: fps), duration: wanted)
+            let sourceRange = trackRange.intersection(requested)
+            guard sourceRange.isValid, sourceRange.duration.seconds > 0 else {
+                throw SmidioError.io("Could not place \(clip.media): it has no audio in that range.")
+            }
+            do {
+                try track.insertTimeRange(sourceRange, of: audio, at: at)
+            } catch {
+                throw SmidioError.io("Could not place \(clip.media): \((error as NSError).localizedDescription)")
+            }
+            if abs(sourceRange.duration.seconds - wanted.seconds) > 0.0005 {
+                track.scaleTimeRange(CMTimeRange(start: at, duration: sourceRange.duration), toDuration: wanted)
+            }
+        }
     }
 
     private static func placements(for clips: [VideoClip], fps: Int) -> [Placement] {

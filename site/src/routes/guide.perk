@@ -1,0 +1,52 @@
+<title>Guide</title>
+
+<article class="prose">
+  <p class="kicker">Guide</p>
+  <h1>How a project works</h1>
+  <p>A Smidio project is a directory. The app, the <code>smidio</code> command, and the agent server all read and write that directory. Nothing about the edit is hidden in an application database.</p>
+
+  <h2 id="project">The folder</h2>
+  <pre class="tree"><code>demo/
+  project.json      which timeline is active
+  timelines/        one JSON file per timeline
+  media/            imported video and stills
+  exports/          rendered mp4 files</code></pre>
+  <p>Create one with a preset. The folder name becomes the first timeline's name.</p>
+  <pre><code>swift run smidio project create demo --preset youtube</code></pre>
+  <p><code>import</code> copies a file into <code>media/</code>. It does not place the clip. <code>clips add</code> does that.</p>
+  <pre><code>swift run smidio import --project demo take.mp4
+swift run smidio clips add --project demo --track video --media media/take.mp4</code></pre>
+
+  <h2 id="timeline">The timeline</h2>
+  <p>Three tracks. <strong>Video</strong> plays in order, with no gaps. <strong>Split</strong> is the second pane, and adding a clip there turns split screen on. <strong>Overlay</strong> holds still images, placed by time and by a rectangle from the top left, in values from 0 to 1.</p>
+  <p>Landscape split screen is side by side. Portrait split screen is stacked. <code>smidio layout single</code> or <code>smidio layout split</code> switches it.</p>
+  <p>A project can hold more than one timeline. <code>timelines add</code>, <code>timelines use</code>, and <code>timelines remove</code> manage them. The last timeline stays.</p>
+
+  <h2 id="presets">Presets</h2>
+  <p>Each timeline has one preset. Export uses it unless you pass another for that render.</p>
+  <ul>
+    <li><strong>youtube</strong> — 1920×1080, the picture is fit inside the frame.</li>
+    <li><strong>shorts</strong> — 1080×1920, the picture fills the frame.</li>
+    <li><strong>tiktok</strong> — 1080×1920, the picture fills the frame.</li>
+  </ul>
+  <p>All three are 30 fps. A render lands in <code>exports/</code>, named for the preset, unless you pass <code>--out</code>.</p>
+  <pre><code>swift run smidio export --project demo
+swift run smidio export --project demo --preset shorts --out demo/exports/vertical.mp4</code></pre>
+
+  <h2 id="commands">Commands</h2>
+  <p>Pass <code>--project</code> when the shell is not already in the project folder.</p>
+  <ul>
+    <li><code>project create</code>, <code>project info</code></li>
+    <li><code>import</code> a video or image into <code>media/</code></li>
+    <li><code>clips</code> to list, add, trim, reorder, shift, place, split, or remove</li>
+    <li><code>timelines</code> to list, add, switch, or remove</li>
+    <li><code>layout single</code> or <code>layout split</code></li>
+    <li><code>export</code> to render the active timeline</li>
+  </ul>
+  <p>Trim points and overlay times are in seconds. <code>clips reorder</code> moves a video clip to a new index. <code>clips place</code> sets an overlay's rectangle.</p>
+
+  <h2 id="agents">Agents</h2>
+  <p>The Mac app connects an assistant to <code>smidio-mcp</code>, which edits the open project. From the welcome window, connect Claude, Grok, ChatGPT, or Cursor. The app builds the server from this repository and writes that client's config, leaving its other settings in place.</p>
+  <pre><code>swift run SmidioApp</code></pre>
+  <p>The same edits exist as tools: create a project, import media, change clips, switch timelines, set the layout, and export. The agent is working on the folder, so the app shows the result.</p>
+</article>

@@ -35,6 +35,7 @@ struct TimelineView: View {
                         if model.project?.timeline.layout == .split {
                             lane(title: laneTitle(.split), track: .split, width: width)
                         }
+                        lane(title: "Audio", track: .audio, width: width)
                     }
                     .frame(width: width, alignment: .leading)
                     .overlay(alignment: .topLeading) {
@@ -82,7 +83,7 @@ struct TimelineView: View {
                 .overlay(
                     RoundedRectangle(cornerRadius: 6)
                         .stroke(
-                            model.destinationTrack == track && track != .overlay
+                            model.destinationTrack == track && track != .overlay && track != .audio
                                 ? Color.white.opacity(0.45)
                                 : Color.clear,
                             lineWidth: 1
@@ -112,7 +113,7 @@ struct TimelineView: View {
             selected: model.selectedID == span.id,
             onSelect: {
                 model.selectedID = span.id
-                if span.track != .overlay {
+                if span.track == .video || span.track == .split {
                     model.destinationTrack = span.track
                 }
             },
@@ -132,7 +133,7 @@ struct TimelineView: View {
     private func seek(on track: Track) -> some Gesture {
         DragGesture(minimumDistance: 0)
             .onChanged { value in
-                if track != .overlay {
+                if track == .video || track == .split {
                     model.destinationTrack = track
                 }
                 model.seek(Double(value.location.x) / model.pixelsPerSecond)
@@ -150,6 +151,8 @@ struct TimelineView: View {
             return portrait ? "Top" : "Left"
         case .split:
             return portrait ? "Bottom" : "Right"
+        case .audio:
+            return "Audio"
         }
     }
 
@@ -161,6 +164,8 @@ struct TimelineView: View {
             Color(red: 0.18, green: 0.62, blue: 0.58)
         case .overlay:
             Color(red: 0.86, green: 0.55, blue: 0.22)
+        case .audio:
+            Color(red: 0.52, green: 0.38, blue: 0.78)
         }
     }
 
@@ -198,6 +203,12 @@ struct TimelineView: View {
 
     private func commitMove(_ span: ClipSpan, delta: CGFloat) {
         let seconds = delta / model.pixelsPerSecond
+        if span.track == .audio {
+            Task {
+                await model.perform(.shift(id: span.id, start: span.start + seconds, duration: nil), name: "Move")
+            }
+            return
+        }
         if span.track == .overlay {
             Task {
                 await model.perform(.shift(id: span.id, start: span.start + seconds, duration: nil), name: "Move")
@@ -220,6 +231,26 @@ struct TimelineView: View {
 
     private func commitTrim(_ span: ClipSpan, edge: Edge, delta: CGFloat) {
         let seconds = delta / model.pixelsPerSecond
+        if span.track == .audio {
+            guard let clip = model.project?.timeline.audio.first(where: { $0.id == span.id }) else { return }
+            switch edge {
+            case .leading:
+                Task {
+                    await model.perform(
+                        .trim(id: clip.id, sourceIn: clip.sourceIn + seconds, sourceOut: nil, duration: nil),
+                        name: "Trim"
+                    )
+                }
+            case .trailing:
+                Task {
+                    await model.perform(
+                        .trim(id: clip.id, sourceIn: nil, sourceOut: clip.sourceOut + seconds, duration: nil),
+                        name: "Trim"
+                    )
+                }
+            }
+            return
+        }
         if span.track == .overlay {
             switch edge {
             case .leading:
