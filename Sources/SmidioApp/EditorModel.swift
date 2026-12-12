@@ -11,6 +11,7 @@ final class EditorModel {
     var pixelsPerSecond: Double = 80
     var selectedID: String?
     var destinationTrack: Track = .video
+    var overlayLane: Int = 0
     var currentTime: Double = 0
     var isPlaying = false
     var isScrubbing = false
@@ -75,6 +76,7 @@ final class EditorModel {
         stills = []
         selectedID = nil
         destinationTrack = .video
+        overlayLane = 0
         currentTime = 0
         status = ""
         player.replaceCurrentItem(with: nil)
@@ -101,7 +103,7 @@ final class EditorModel {
                     )
                 case .image:
                     let laneEmpty = lane == .split ? current.timeline.split.isEmpty : current.timeline.video.isEmpty
-                    if laneEmpty {
+                    if destinationTrack != .overlay && laneEmpty {
                         edit = .add(
                             track: lane,
                             media: media,
@@ -113,14 +115,15 @@ final class EditorModel {
                         )
                     } else {
                         let span = current.timeline.duration > 0 ? min(5, current.timeline.duration) : 5
+                        let targeted = destinationTrack == .overlay
                         edit = .add(
                             track: .overlay,
                             media: media,
                             sourceIn: nil,
                             sourceOut: nil,
                             duration: max(span, 1.0 / 30),
-                            index: nil,
-                            start: 0
+                            index: targeted ? overlayLane : nil,
+                            start: targeted ? currentTime : 0
                         )
                     }
                 }
@@ -147,6 +150,25 @@ final class EditorModel {
             await rebuildPlayer(seekTo: currentTime)
         } catch {
             errorMessage = describe(error)
+        }
+    }
+
+    func addOverlayLane() async {
+        let before = project?.timeline.overlayLanes ?? 0
+        await perform(.addOverlayLane, name: "Add Overlay")
+        guard let lanes = project?.timeline.overlayLanes, lanes > before else { return }
+        overlayLane = lanes - 1
+        destinationTrack = .overlay
+    }
+
+    func removeOverlayLane(_ lane: Int) async {
+        let before = project?.timeline.overlayLanes ?? 1
+        await perform(.removeOverlayLane(lane), name: "Remove Overlay")
+        guard let lanes = project?.timeline.overlayLanes, lanes < before else { return }
+        if overlayLane == lane {
+            overlayLane = min(lane, max(0, lanes - 1))
+        } else if overlayLane > lane {
+            overlayLane -= 1
         }
     }
 
@@ -206,6 +228,7 @@ final class EditorModel {
             project = current
             selectedID = nil
             destinationTrack = .video
+            overlayLane = 0
             currentTime = 0
             undoManager?.removeAllActions()
             rememberSaved()
@@ -225,6 +248,7 @@ final class EditorModel {
             project = current
             selectedID = nil
             destinationTrack = .video
+            overlayLane = 0
             currentTime = 0
             undoManager?.removeAllActions()
             rememberSaved()
@@ -247,6 +271,7 @@ final class EditorModel {
                 isPlaying = false
                 selectedID = nil
                 destinationTrack = .video
+                overlayLane = 0
                 currentTime = 0
                 await rebuildPlayer(seekTo: 0)
             }
@@ -302,6 +327,7 @@ final class EditorModel {
         self.project = project
         selectedID = nil
         destinationTrack = .video
+        overlayLane = 0
         currentTime = 0
         status = project.root.path
         errorMessage = nil
@@ -467,7 +493,10 @@ final class EditorModel {
         if switched {
             selectedID = nil
             destinationTrack = .video
+            overlayLane = 0
             currentTime = 0
+        } else if overlayLane >= fresh.timeline.overlayLanes {
+            overlayLane = max(0, fresh.timeline.overlayLanes - 1)
         }
         let time = switched ? 0 : min(currentTime, fresh.timeline.duration)
         Task { await rebuildPlayer(seekTo: time) }

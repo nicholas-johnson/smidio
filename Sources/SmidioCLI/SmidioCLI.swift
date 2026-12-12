@@ -16,6 +16,7 @@ struct SmidioCLI: AsyncParsableCommand {
             ProjectCommand.self,
             TimelinesCommand.self,
             LayoutCommand.self,
+            OverlaysCommand.self,
             ImportCommand.self,
             ClipsCommand.self,
             TranscriptCommand.self,
@@ -124,11 +125,13 @@ struct ClipsCommand: AsyncParsableCommand {
         @Option(name: .customLong("in"), help: "Source in point, in seconds.") var sourceIn: Double?
         @Option(name: .customLong("out"), help: "Source out point, in seconds.") var sourceOut: Double?
         @Option(help: "Clip length in seconds when --out is omitted.") var duration: Double?
-        @Option(help: "Insert index on the video track.") var index: Int?
+        @Option(help: "Insert index on a video track. On an overlay, the lane when --lane is omitted.") var index: Int?
+        @Option(help: "Overlay lane. 0 sits next to the video. Omit to use a free lane.") var lane: Int?
 
         func run() async throws {
             await runCommand {
                 var project = try ProjectStore.open(at: options.url())
+                let placement = track == .overlay ? (lane ?? index) : index
                 let result = try await ProjectStore.apply(
                     .add(
                         track: track,
@@ -136,7 +139,7 @@ struct ClipsCommand: AsyncParsableCommand {
                         sourceIn: sourceIn,
                         sourceOut: sourceOut,
                         duration: duration,
-                        index: index,
+                        index: placement,
                         start: nil
                     ),
                     to: &project
@@ -191,11 +194,15 @@ struct ClipsCommand: AsyncParsableCommand {
         @OptionGroup var options: ProjectOptions
         @Argument var id: String
         @Option(help: "New start time, in seconds.") var start: Double
+        @Option(help: "Overlay lane. 0 sits next to the video.") var lane: Int?
 
         func run() async throws {
             await runCommand {
                 var project = try ProjectStore.open(at: options.url())
-                let result = try await ProjectStore.apply(.shift(id: id, start: start, duration: nil), to: &project)
+                let result = try await ProjectStore.apply(
+                    .shift(id: id, start: start, duration: nil, lane: lane),
+                    to: &project
+                )
                 return try JSONResult.success(project: project, createdIDs: result.createdIDs)
             }
         }
@@ -268,6 +275,43 @@ struct ClipsCommand: AsyncParsableCommand {
             await runCommand {
                 var project = try ProjectStore.open(at: options.url())
                 let result = try await ProjectStore.apply(.remove(id: id), to: &project)
+                return try JSONResult.success(project: project, createdIDs: result.createdIDs)
+            }
+        }
+    }
+}
+
+struct OverlaysCommand: AsyncParsableCommand {
+    static let configuration = CommandConfiguration(
+        commandName: "overlays",
+        abstract: "Add or remove overlay tracks. Lane 0 sits next to the video. Higher lanes draw in front.",
+        subcommands: [Add.self, Remove.self]
+    )
+
+    struct Add: AsyncParsableCommand {
+        static let configuration = CommandConfiguration(abstract: "Add an empty overlay track.")
+
+        @OptionGroup var options: ProjectOptions
+
+        func run() async throws {
+            await runCommand {
+                var project = try ProjectStore.open(at: options.url())
+                let result = try await ProjectStore.apply(.addOverlayLane, to: &project)
+                return try JSONResult.success(project: project, createdIDs: result.createdIDs)
+            }
+        }
+    }
+
+    struct Remove: AsyncParsableCommand {
+        static let configuration = CommandConfiguration(abstract: "Remove an empty overlay track.")
+
+        @OptionGroup var options: ProjectOptions
+        @Option(help: "Lane number, starting at 0.") var lane: Int
+
+        func run() async throws {
+            await runCommand {
+                var project = try ProjectStore.open(at: options.url())
+                let result = try await ProjectStore.apply(.removeOverlayLane(lane), to: &project)
                 return try JSONResult.success(project: project, createdIDs: result.createdIDs)
             }
         }

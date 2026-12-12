@@ -103,6 +103,7 @@ struct MCPServer {
             var project = try ProjectStore.open(at: try projectURL(args))
             let track = try requiredTrack(args["track"])
             let media = try requiredString(args, "media")
+            let requestedLane = optionalInt(args["lane"]) ?? (track == .overlay ? optionalInt(args["index"]) : nil)
             let result = try await ProjectStore.apply(
                 .add(
                     track: track,
@@ -110,7 +111,7 @@ struct MCPServer {
                     sourceIn: optionalDouble(args["in"]),
                     sourceOut: optionalDouble(args["out"]),
                     duration: optionalDouble(args["duration"]),
-                    index: optionalInt(args["index"]),
+                    index: track == .overlay ? requestedLane : optionalInt(args["index"]),
                     start: optionalDouble(args["start"])
                 ),
                 to: &project
@@ -141,7 +142,8 @@ struct MCPServer {
                 .shift(
                     id: try requiredString(args, "id"),
                     start: try requiredDouble(args, "start"),
-                    duration: optionalDouble(args["duration"])
+                    duration: optionalDouble(args["duration"]),
+                    lane: optionalInt(args["lane"])
                 ),
                 to: &project
             )
@@ -176,6 +178,17 @@ struct MCPServer {
         case "clips_remove":
             var project = try ProjectStore.open(at: try projectURL(args))
             let result = try await ProjectStore.apply(.remove(id: try requiredString(args, "id")), to: &project)
+            return try JSONResult.success(project: project, createdIDs: result.createdIDs)
+        case "overlays_add":
+            var project = try ProjectStore.open(at: try projectURL(args))
+            let result = try await ProjectStore.apply(.addOverlayLane, to: &project)
+            return try JSONResult.success(project: project, createdIDs: result.createdIDs)
+        case "overlays_remove":
+            var project = try ProjectStore.open(at: try projectURL(args))
+            let result = try await ProjectStore.apply(
+                .removeOverlayLane(try requiredInt(args, "lane")),
+                to: &project
+            )
             return try JSONResult.success(project: project, createdIDs: result.createdIDs)
         case "timelines_list":
             let project = try ProjectStore.open(at: try projectURL(args))
@@ -263,7 +276,7 @@ struct MCPServer {
             ),
             tool(
                 "clips_add",
-                "Add a file that already lives in media/. Video files go on the video track. Images can go on either track. Overlay images get a default rectangle.",
+                "Add a file that already lives in media/. Video files go on the video track. Images can go on either track. Overlay images get a default rectangle. Omit lane and a free overlay track is used, adding one when the others overlap.",
                 [
                     "project": stringProp("Absolute path of the project folder."),
                     "track": stringProp("video, split, or overlay. split is the second pane and turns split screen on."),
@@ -271,7 +284,8 @@ struct MCPServer {
                     "in": numberProp("Source in point, in seconds."),
                     "out": numberProp("Source out point, in seconds."),
                     "duration": numberProp("Length in seconds when out is omitted. Stills default to 5."),
-                    "index": numberProp("Insert index on the video track."),
+                    "index": numberProp("Insert index on a video track. On an overlay, the lane when lane is omitted."),
+                    "lane": numberProp("Overlay lane. 0 sits next to the video. Higher lanes draw in front."),
                     "start": numberProp("Overlay start time, in seconds. Defaults to 0."),
                 ],
                 ["project", "track", "media"]
@@ -300,12 +314,13 @@ struct MCPServer {
             ),
             tool(
                 "clips_shift",
-                "Move an overlay, or move a detached audio clip, along the timeline.",
+                "Move an overlay, or move a detached audio clip, along the timeline. Pass lane to move an overlay onto another track.",
                 [
                     "project": stringProp("Absolute path of the project folder."),
                     "id": stringProp("Overlay clip id, or a detached audio clip id such as a1."),
                     "start": numberProp("New start time, in seconds."),
                     "duration": numberProp("Optional new duration, in seconds."),
+                    "lane": numberProp("Overlay lane. 0 sits next to the video."),
                 ],
                 ["project", "id", "start"]
             ),
@@ -349,6 +364,21 @@ struct MCPServer {
                     "id": stringProp("Clip id."),
                 ],
                 ["project", "id"]
+            ),
+            tool(
+                "overlays_add",
+                "Add an empty overlay track. Lane 0 sits next to the video. Higher lanes draw in front.",
+                ["project": stringProp("Absolute path of the project folder.")],
+                ["project"]
+            ),
+            tool(
+                "overlays_remove",
+                "Remove an empty overlay track. Delete or move its clips first.",
+                [
+                    "project": stringProp("Absolute path of the project folder."),
+                    "lane": numberProp("Lane number, starting at 0."),
+                ],
+                ["project", "lane"]
             ),
             tool(
                 "timelines_list",

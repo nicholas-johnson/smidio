@@ -127,6 +127,19 @@ public struct OverlayClip: Codable, Equatable, Identifiable, Sendable {
         lane = try container.decodeIfPresent(Int.self, forKey: .lane) ?? 0
     }
 
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(id, forKey: .id)
+        try container.encode(media, forKey: .media)
+        try container.encode(start, forKey: .start)
+        try container.encode(duration, forKey: .duration)
+        try container.encode(x, forKey: .x)
+        try container.encode(y, forKey: .y)
+        try container.encode(width, forKey: .width)
+        try container.encode(height, forKey: .height)
+        try container.encode(lane, forKey: .lane)
+    }
+
     public var rect: NormalizedRect {
         NormalizedRect(x: x, y: y, width: width, height: height)
     }
@@ -149,6 +162,8 @@ public struct ClipSpan: Codable, Equatable, Identifiable, Sendable {
 }
 
 public struct Timeline: Codable, Equatable, Sendable {
+    public static let maxOverlayLanes = 8
+
     public var version: Int
     public var name: String
     public var preset: Preset
@@ -157,6 +172,7 @@ public struct Timeline: Codable, Equatable, Sendable {
     public var split: [VideoClip]
     public var overlay: [OverlayClip]
     public var audio: [AudioClip]
+    public var overlayLanes: Int
 
     public init(
         version: Int = 1,
@@ -166,7 +182,8 @@ public struct Timeline: Codable, Equatable, Sendable {
         video: [VideoClip] = [],
         split: [VideoClip] = [],
         overlay: [OverlayClip] = [],
-        audio: [AudioClip] = []
+        audio: [AudioClip] = [],
+        overlayLanes: Int = 1
     ) {
         self.version = version
         self.name = name
@@ -176,6 +193,8 @@ public struct Timeline: Codable, Equatable, Sendable {
         self.split = split
         self.overlay = overlay
         self.audio = audio
+        let used = (overlay.map(\.lane).max() ?? -1) + 1
+        self.overlayLanes = max(1, overlayLanes, used)
     }
 
     public func spans() -> [ClipSpan] {
@@ -254,6 +273,7 @@ public struct Timeline: Codable, Equatable, Sendable {
         case split
         case overlay
         case audio
+        case overlayLanes
     }
 
     public init(from decoder: Decoder) throws {
@@ -266,6 +286,13 @@ public struct Timeline: Codable, Equatable, Sendable {
         split = try container.decodeIfPresent([VideoClip].self, forKey: .split) ?? []
         overlay = try container.decodeIfPresent([OverlayClip].self, forKey: .overlay) ?? []
         audio = try container.decodeIfPresent([AudioClip].self, forKey: .audio) ?? []
+        let cap = Timeline.maxOverlayLanes
+        for index in overlay.indices {
+            overlay[index].lane = min(max(0, overlay[index].lane), cap - 1)
+        }
+        let used = (overlay.map(\.lane).max() ?? -1) + 1
+        let stored = min(cap, try container.decodeIfPresent(Int.self, forKey: .overlayLanes) ?? 1)
+        overlayLanes = max(1, stored, used)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -278,6 +305,7 @@ public struct Timeline: Codable, Equatable, Sendable {
         try container.encode(split, forKey: .split)
         try container.encode(overlay, forKey: .overlay)
         try container.encode(audio, forKey: .audio)
+        try container.encode(overlayLanes, forKey: .overlayLanes)
     }
 }
 

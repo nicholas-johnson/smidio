@@ -124,7 +124,7 @@ final class TimelineEditorTests: XCTestCase {
         XCTAssertEqual(timeline.audio[0].sourceOut, 2)
         XCTAssertEqual(timeline.span(id: "c1")?.start, 0)
 
-        _ = try await TimelineEditor.apply(.shift(id: "a1", start: 0.5, duration: nil), to: &timeline, media: media)
+        _ = try await TimelineEditor.apply(.shift(id: "a1", start: 0.5, duration: nil, lane: nil), to: &timeline, media: media)
         XCTAssertEqual(timeline.audio[0].start, 0.5)
         XCTAssertEqual(timeline.span(id: "c1")?.start, 0)
         XCTAssertEqual(timeline.duration, 2.5, accuracy: 0.001)
@@ -176,6 +176,63 @@ final class TimelineEditorTests: XCTestCase {
         let decoded = try TimelineJSON.decode(data)
         XCTAssertEqual(decoded.video[0].attached, false)
         XCTAssertFalse(String(decoding: data, as: UTF8.self).contains("\"attached\" : true"))
+    }
+
+    func testAdditionalOverlayLanes() async throws {
+        let media = MemoryCatalog(items: [
+            "media/logo.png": .image(width: 200, height: 100),
+        ])
+        var timeline = Timeline(name: "Cut", preset: .youtube)
+        _ = try await TimelineEditor.apply(
+            .add(track: .overlay, media: "media/logo.png", sourceIn: nil, sourceOut: nil, duration: 2, index: nil, start: 0),
+            to: &timeline,
+            media: media
+        )
+        _ = try await TimelineEditor.apply(
+            .add(track: .overlay, media: "media/logo.png", sourceIn: nil, sourceOut: nil, duration: 2, index: nil, start: 0),
+            to: &timeline,
+            media: media
+        )
+        XCTAssertEqual(timeline.overlay.map(\.id), ["o1", "o2"])
+        XCTAssertEqual(timeline.overlay.map(\.lane), [0, 1])
+        XCTAssertEqual(timeline.overlayLanes, 2)
+        XCTAssertGreaterThan(timeline.overlay[1].y, timeline.overlay[0].y)
+
+        _ = try await TimelineEditor.apply(.addOverlayLane, to: &timeline, media: media)
+        XCTAssertEqual(timeline.overlayLanes, 3)
+        _ = try await TimelineEditor.apply(
+            .shift(id: "o2", start: 0, duration: nil, lane: 2),
+            to: &timeline,
+            media: media
+        )
+        _ = try await TimelineEditor.apply(.removeOverlayLane(1), to: &timeline, media: media)
+        XCTAssertEqual(timeline.overlayLanes, 2)
+        XCTAssertEqual(timeline.overlay.first { $0.id == "o2" }?.lane, 1)
+
+        do {
+            _ = try await TimelineEditor.apply(.removeOverlayLane(0), to: &timeline, media: media)
+            XCTFail("An overlay track keeps its clips.")
+        } catch {}
+
+        let decoded = try TimelineJSON.decode(try TimelineJSON.data(timeline))
+        XCTAssertEqual(decoded.overlayLanes, timeline.overlayLanes)
+        XCTAssertEqual(decoded.overlay.map(\.lane), timeline.overlay.map(\.lane))
+    }
+
+    func testLegacyOverlayHasOneLane() throws {
+        let json = """
+        {"version":1,"name":"Main","preset":"youtube","video":[],"overlay":[{"id":"o1","media":"media/logo.png","start":0,"duration":2,"x":0.1,"y":0.2,"width":0.3,"height":0.3}]}
+        """
+        let timeline = try TimelineJSON.decode(Data(json.utf8))
+        XCTAssertEqual(timeline.overlay[0].lane, 0)
+        XCTAssertEqual(timeline.overlayLanes, 1)
+
+        let stacked = """
+        {"version":1,"name":"Main","preset":"youtube","overlay":[{"id":"o1","media":"media/a.png","start":0,"duration":1,"x":0,"y":0,"width":0.2,"height":0.2,"lane":2}]}
+        """
+        let grown = try TimelineJSON.decode(Data(stacked.utf8))
+        XCTAssertEqual(grown.overlay[0].lane, 2)
+        XCTAssertEqual(grown.overlayLanes, 3)
     }
 
     func testFitTransformLetterboxesAndFillCrops() {
@@ -400,7 +457,7 @@ final class ExportTests: XCTestCase {
         )
         let detached = try await ProjectStore.apply(.detachAudio(id: "c1"), to: &project)
         XCTAssertEqual(detached.createdIDs, ["a1"])
-        _ = try await ProjectStore.apply(.shift(id: "a1", start: 0.5, duration: nil), to: &project)
+        _ = try await ProjectStore.apply(.shift(id: "a1", start: 0.5, duration: nil, lane: nil), to: &project)
         let build = try await CompositionBuilder.build(project)
         let tracks = build.composition.tracks(withMediaType: .audio)
         XCTAssertEqual(tracks.count, 1)
@@ -468,6 +525,43 @@ final class ExportTests: XCTestCase {
         XCTAssertLessThan(center.r, 80, report)
         let earlyCorner = sample(early, xFraction: 0.05, yFraction: 0.05)
         XCTAssertLessThan(earlyCorner.r, 80, "The overlay should not be visible yet. \(report)")
+    }
+
+    func testHigherOverlayLaneStacksInFront() async throws {
+        let scratch = try makeScratch()
+        defer { try? FileManager.default.removeItem(at: scratch) }
+        var project = try ProjectStore.create(at: scratch.appendingPathComponent("Cut"), preset: .youtube)
+        let movie = scratch.appendingPathComponent("green.mov")
+        let image = scratch.appendingPathComponent("red.png")
+        try await SolidMovie.write(
+            url: movie,
+            size: CGSize(width: 320, height: 240),
+            seconds: 1,
+            fps: 30,
+            red: 0,
+            green: 1,
+            blue: 0,
+            audio: false
+        )
+        try writePNG(image, red: 1, green: 0, blue: 0)
+        let videoMedia = try ProjectStore.importMedia(from: movie, into: project)
+        let imageMedia = try ProjectStore.importMedia(from: image, into: project)
+        _ = try await ProjectStore.apply(
+            .add(track: .video, media: videoMedia, sourceIn: nil, sourceOut: nil, duration: nil, index: nil, start: nil),
+            to: &project
+        )
+        _ = try await ProjectStore.apply(
+            .add(track: .overlay, media: imageMedia, sourceIn: nil, sourceOut: nil, duration: 1, index: 0, start: 0),
+            to: &project
+        )
+        _ = try await ProjectStore.apply(
+            .add(track: .overlay, media: imageMedia, sourceIn: nil, sourceOut: nil, duration: 1, index: 1, start: 0),
+            to: &project
+        )
+        let build = try await CompositionBuilder.build(project)
+        let overlays = build.stills.filter { $0.role == .overlay }
+        XCTAssertEqual(overlays.map(\.lane), [0, 1])
+        XCTAssertEqual(project.timeline.overlayLanes, 2)
     }
 
     func testSplitScreenExportMatchesOrientation() async throws {

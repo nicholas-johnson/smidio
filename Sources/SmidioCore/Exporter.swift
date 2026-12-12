@@ -64,10 +64,11 @@ public enum Exporter {
         parent.beginTime = AVCoreAnimationBeginTimeAtZero
         parent.addSublayer(videoLayer)
 
-        let ordered = stills.sorted { lhs, rhs in
-            if lhs.role != rhs.role { return lhs.role == .base }
-            return lhs.start < rhs.start
-        }
+        let ordered = stills.enumerated().sorted { lhs, rhs in
+            if lhs.element.role != rhs.element.role { return lhs.element.role == .base }
+            if lhs.element.lane != rhs.element.lane { return lhs.element.lane < rhs.element.lane }
+            return lhs.offset < rhs.offset
+        }.map(\.element)
         for still in ordered {
             guard let image = ImageFiles.cgImage(still.url) else { continue }
             let layer = CALayer()

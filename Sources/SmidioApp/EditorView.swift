@@ -32,6 +32,10 @@ struct SmidioApp: App {
                 }
                 .keyboardShortcut("d", modifiers: [])
                 .disabled(!model.canDetachAudio)
+                Button("Add Overlay Track") {
+                    Task { await model.addOverlayLane() }
+                }
+                .disabled(model.project == nil || (model.project?.timeline.overlayLanes ?? 1) >= Timeline.maxOverlayLanes)
                 Button("Delete Clip") {
                     Task { await model.deleteSelected() }
                 }
@@ -220,7 +224,7 @@ struct EditorView: View {
             PreviewPane(model: model)
             transport
             TimelineView(model: model)
-                .frame(height: model.project?.timeline.layout == .split ? 364 : 300)
+                .frame(height: timelineHeight)
         }
         .background(editorBackground)
         .navigationTitle(windowTitle)
@@ -260,6 +264,12 @@ struct EditorView: View {
             .padding(20)
             .frame(width: 360)
         }
+    }
+
+    private var timelineHeight: CGFloat {
+        let extra = CGFloat(max(0, (model.project?.timeline.overlayLanes ?? 1) - 1))
+        let split = model.project?.timeline.layout == .split
+        return min(560, (split ? 364 : 300) + extra * 58)
     }
 
     private var windowTitle: String {

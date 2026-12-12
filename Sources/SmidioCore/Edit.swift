@@ -19,9 +19,11 @@ public enum Edit: Sendable {
         index: Int?,
         start: Double?
     )
+    case addOverlayLane
+    case removeOverlayLane(Int)
     case trim(id: String, sourceIn: Double?, sourceOut: Double?, duration: Double?)
-    /// Moves an overlay. When `duration` is set, the overlay is resized in the same step.
-    case shift(id: String, start: Double, duration: Double?)
+    /// Moves an overlay or detached audio. When `duration` is set, the clip is resized. When `lane` is set, an overlay moves to that track.
+    case shift(id: String, start: Double, duration: Double?, lane: Int?)
     case place(id: String, x: Double, y: Double, width: Double, height: Double)
     case reorder(id: String, index: Int)
     case split(id: String, at: Double)
@@ -76,16 +78,20 @@ public enum TimelineEditor {
                 guard case .image(let width, let height) = kind else {
                     throw SmidioError.imagesOnlyOnOverlay(relative)
                 }
-                if index != nil {
-                    throw SmidioError.io("index applies to the video track.")
-                }
-                let rect = Geometry.defaultOverlayRect(
-                    imageWidth: width,
-                    imageHeight: height,
-                    preset: timeline.preset
-                )
                 let clipDuration = try positiveDuration(duration ?? 5, fps: fps)
                 let clipStart = Timebase.snap(max(0, start ?? 0), fps: fps)
+                let lane = try overlayLane(index, start: clipStart, duration: clipDuration, timeline: timeline)
+                let rect = Geometry.stagger(
+                    Geometry.defaultOverlayRect(
+                        imageWidth: width,
+                        imageHeight: height,
+                        preset: timeline.preset
+                    ),
+                    lane: lane
+                )
+                if lane >= timeline.overlayLanes {
+                    timeline.overlayLanes = lane + 1
+                }
                 let clip = OverlayClip(
                     id: nextID(prefix: "o", existing: allIDs(timeline)),
                     media: relative,
@@ -94,7 +100,8 @@ public enum TimelineEditor {
                     x: rect.x,
                     y: rect.y,
                     width: rect.width,
-                    height: rect.height
+                    height: rect.height,
+                    lane: lane
                 )
                 timeline.overlay.append(clip)
                 return ApplyResult(createdIDs: [clip.id])
@@ -158,7 +165,7 @@ public enum TimelineEditor {
             }
             throw SmidioError.clipNotFound(id)
 
-        case let .shift(id, start, duration):
+        case let .shift(id, start, duration, lane):
             if let index = timeline.audio.firstIndex(where: { $0.id == id }) {
                 timeline.audio[index].start = Timebase.snap(max(0, start), fps: fps)
                 if let duration {
@@ -188,6 +195,12 @@ public enum TimelineEditor {
             timeline.overlay[index].start = Timebase.snap(max(0, start), fps: fps)
             if let duration {
                 timeline.overlay[index].duration = try positiveDuration(duration, fps: fps)
+            }
+            if let lane {
+                guard lane >= 0, lane < timeline.overlayLanes else {
+                    throw SmidioError.io("No overlay track \(lane).")
+                }
+                timeline.overlay[index].lane = lane
             }
             return ApplyResult()
 
@@ -271,6 +284,29 @@ public enum TimelineEditor {
             }
             throw SmidioError.clipNotFound(id)
 
+        case .addOverlayLane:
+            guard timeline.overlayLanes < Timeline.maxOverlayLanes else {
+                throw SmidioError.io("A timeline can have \(Timeline.maxOverlayLanes) overlay tracks.")
+            }
+            timeline.overlayLanes += 1
+            return ApplyResult()
+
+        case let .removeOverlayLane(lane):
+            guard timeline.overlayLanes > 1 else {
+                throw SmidioError.io("The timeline keeps one overlay track.")
+            }
+            guard lane >= 0, lane < timeline.overlayLanes else {
+                throw SmidioError.io("No overlay track \(lane).")
+            }
+            if timeline.overlay.contains(where: { $0.lane == lane }) {
+                throw SmidioError.io("Move or delete the clips on this overlay before removing it.")
+            }
+            timeline.overlayLanes -= 1
+            for index in timeline.overlay.indices where timeline.overlay[index].lane > lane {
+                timeline.overlay[index].lane -= 1
+            }
+            return ApplyResult()
+
         case let .detachAudio(id):
             guard let located = lane(of: id, in: timeline) else {
                 if timeline.overlay.contains(where: { $0.id == id }) || timeline.audio.contains(where: { $0.id == id }) {
@@ -309,6 +345,35 @@ public enum TimelineEditor {
             timeline.layout = layout
             return ApplyResult()
         }
+    }
+
+    private static func overlayLane(
+        _ requested: Int?,
+        start: Double,
+        duration: Double,
+        timeline: Timeline
+    ) throws -> Int {
+        if let requested {
+            guard requested >= 0 else {
+                throw SmidioError.io("Overlay lane must be 0 or greater.")
+            }
+            guard requested < Timeline.maxOverlayLanes else {
+                throw SmidioError.io("A timeline can have \(Timeline.maxOverlayLanes) overlay tracks.")
+            }
+            return requested
+        }
+        let end = start + duration
+        let lanes = max(timeline.overlayLanes, 1)
+        for lane in 0..<lanes {
+            let busy = timeline.overlay.contains { clip in
+                clip.lane == lane
+                    && clip.start < end - 0.0001
+                    && start < clip.start + clip.duration - 0.0001
+            }
+            if !busy { return lane }
+        }
+        guard lanes < Timeline.maxOverlayLanes else { return lanes - 1 }
+        return lanes
     }
 
     private static func lane(of id: String, in timeline: Timeline) -> (track: Track, index: Int)? {

@@ -14,14 +14,24 @@ public struct StillPlacement: Sendable {
     public var duration: Double
     public var rect: NormalizedRect
     public var role: Role
+    public var lane: Int
 
-    public init(id: String, url: URL, start: Double, duration: Double, rect: NormalizedRect, role: Role) {
+    public init(
+        id: String,
+        url: URL,
+        start: Double,
+        duration: Double,
+        rect: NormalizedRect,
+        role: Role,
+        lane: Int = 0
+    ) {
         self.id = id
         self.url = url
         self.start = start
         self.duration = duration
         self.rect = rect
         self.role = role
+        self.lane = lane
     }
 
     public func contains(_ time: Double) -> Bool {
@@ -101,7 +111,7 @@ public enum CompositionBuilder {
             )
         }
 
-        for clip in timeline.overlay {
+        for clip in timeline.overlay.sorted(by: { $0.lane < $1.lane }) {
             let url = try MediaPaths.resolve(clip.media, root: project.root)
             let start = Timebase.snap(clip.start, fps: fps)
             let duration = Timebase.snap(clip.duration, fps: fps)
@@ -113,7 +123,8 @@ public enum CompositionBuilder {
                     start: start,
                     duration: duration,
                     rect: clip.rect,
-                    role: .overlay
+                    role: .overlay,
+                    lane: clip.lane
                 )
             )
         }

@@ -11,6 +11,13 @@ struct TimelineView: View {
                 Text("Timeline")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.secondary)
+                Button("Add Overlay") {
+                    Task { await model.addOverlayLane() }
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled((model.project?.timeline.overlayLanes ?? 1) >= Timeline.maxOverlayLanes)
+                .help("Add an overlay track. Higher tracks draw in front.")
                 Slider(value: $model.pixelsPerSecond, in: 24...360)
                     .frame(width: 160)
                 Text("\(Int(model.pixelsPerSecond)) px/s")
@@ -23,33 +30,127 @@ struct TimelineView: View {
             .padding(.vertical, 6)
 
             GeometryReader { geo in
-                ScrollView(.horizontal) {
-                    let width = contentWidth(minimum: geo.size.width)
-                    VStack(spacing: 6) {
-                        ruler
-                            .frame(width: width, height: 28)
-                            .contentShape(Rectangle())
-                            .gesture(seekGesture)
-                        lane(title: "Overlay", track: .overlay, width: width)
-                        lane(title: laneTitle(.video), track: .video, width: width)
-                        if model.project?.timeline.layout == .split {
-                            lane(title: laneTitle(.split), track: .split, width: width)
-                        }
-                        lane(title: "Audio", track: .audio, width: width)
+                let labelWidth: CGFloat = 120
+                HStack(alignment: .top, spacing: 0) {
+                    labels
+                        .frame(width: labelWidth)
+                    ScrollView(.horizontal) {
+                        timeline(width: contentWidth(minimum: max(0, geo.size.width - labelWidth)))
                     }
-                    .frame(width: width, alignment: .leading)
-                    .overlay(alignment: .topLeading) {
-                        Rectangle()
-                            .fill(Color(red: 0.95, green: 0.33, blue: 0.31))
-                            .frame(width: 1)
-                            .padding(.top, 18)
-                            .offset(x: CGFloat(model.currentTime) * model.pixelsPerSecond)
-                            .allowsHitTesting(false)
-                    }
+                    .frame(width: max(0, geo.size.width - labelWidth))
                 }
             }
             .background(Color(red: 0.08, green: 0.08, blue: 0.09))
             .gesture(zoomGesture)
+        }
+    }
+
+    private var overlayLaneOrder: [Int] {
+        let count = max(1, model.project?.timeline.overlayLanes ?? 1)
+        return Array((0..<count).reversed())
+    }
+
+    private var labels: some View {
+        VStack(spacing: 6) {
+            Color.clear.frame(height: 28)
+            ForEach(overlayLaneOrder, id: \.self) { lane in
+                trackLabel(
+                    title: overlayTitle(lane),
+                    track: .overlay,
+                    lane: lane,
+                    removable: overlayLaneOrder.count > 1 && overlayIsEmpty(lane)
+                )
+            }
+            trackLabel(title: laneTitle(.video), track: .video, lane: 0, removable: false)
+            if model.project?.timeline.layout == .split {
+                trackLabel(title: laneTitle(.split), track: .split, lane: 0, removable: false)
+            }
+            trackLabel(title: "Audio", track: .audio, lane: 0, removable: false)
+        }
+        .padding(.leading, 8)
+    }
+
+    private func timeline(width: CGFloat) -> some View {
+        VStack(spacing: 6) {
+            ruler
+                .frame(width: width, height: 28)
+                .contentShape(Rectangle())
+                .gesture(seekGesture)
+            ForEach(overlayLaneOrder, id: \.self) { lane in
+                laneView(track: .overlay, lane: lane, width: width)
+            }
+            laneView(track: .video, lane: 0, width: width)
+            if model.project?.timeline.layout == .split {
+                laneView(track: .split, lane: 0, width: width)
+            }
+            laneView(track: .audio, lane: 0, width: width)
+        }
+        .frame(width: width, alignment: .leading)
+        .overlay(alignment: .topLeading) {
+            Rectangle()
+                .fill(Color(red: 0.95, green: 0.33, blue: 0.31))
+                .frame(width: 1)
+                .padding(.top, 18)
+                .offset(x: CGFloat(model.currentTime) * model.pixelsPerSecond)
+                .allowsHitTesting(false)
+        }
+    }
+
+    private func trackLabel(title: String, track: Track, lane: Int, removable: Bool) -> some View {
+        HStack(spacing: 2) {
+            Text(title)
+                .font(.caption2)
+                .foregroundStyle(isTarget(track: track, lane: lane) ? Color.white : Color.white.opacity(0.45))
+                .lineLimit(1)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+                .onTapGesture { select(track: track, lane: lane) }
+            if removable {
+                Button {
+                    Task { await model.removeOverlayLane(lane) }
+                } label: {
+                    Image(systemName: "minus")
+                        .font(.caption2)
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.white.opacity(0.45))
+                .help("Remove this empty overlay")
+            }
+        }
+        .padding(.horizontal, 6)
+        .frame(height: 52)
+        .background(
+            RoundedRectangle(cornerRadius: 6)
+                .fill(isTarget(track: track, lane: lane) ? Color.white.opacity(0.08) : Color.clear)
+        )
+    }
+
+    private func overlayTitle(_ lane: Int) -> String {
+        if overlayLaneOrder.count == 1 { return "Overlay" }
+        return "Overlay \(lane + 1)"
+    }
+
+    private func overlayIsEmpty(_ lane: Int) -> Bool {
+        guard let overlay = model.project?.timeline.overlay else { return true }
+        return !overlay.contains { $0.lane == lane }
+    }
+
+    private func isTarget(track: Track, lane: Int) -> Bool {
+        switch track {
+        case .overlay:
+            model.destinationTrack == .overlay && model.overlayLane == lane
+        case .audio:
+            false
+        case .video, .split:
+            model.destinationTrack == track
+        }
+    }
+
+    private func select(track: Track, lane: Int) {
+        guard track != .audio else { return }
+        model.destinationTrack = track
+        if track == .overlay {
+            model.overlayLane = lane
         }
     }
 
@@ -76,26 +177,20 @@ struct TimelineView: View {
         }
     }
 
-    private func lane(title: String, track: Track, width: CGFloat) -> some View {
+    private func laneView(track: Track, lane: Int, width: CGFloat) -> some View {
         ZStack(alignment: .leading) {
             RoundedRectangle(cornerRadius: 6)
                 .fill(Color.white.opacity(0.04))
                 .overlay(
                     RoundedRectangle(cornerRadius: 6)
                         .stroke(
-                            model.destinationTrack == track && track != .overlay && track != .audio
-                                ? Color.white.opacity(0.45)
-                                : Color.clear,
+                            isTarget(track: track, lane: lane) ? Color.white.opacity(0.45) : Color.clear,
                             lineWidth: 1
                         )
                 )
                 .contentShape(Rectangle())
-                .gesture(seek(on: track))
-            Text(title)
-                .font(.caption2)
-                .foregroundStyle(.white.opacity(0.35))
-                .padding(.leading, 6)
-            ForEach(spans(track), id: \.id) { span in
+                .gesture(seek(on: track, lane: lane))
+            ForEach(spans(track, lane: lane), id: \.id) { span in
                 clipView(span)
                     .offset(x: CGFloat(span.start) * model.pixelsPerSecond)
             }
@@ -113,11 +208,9 @@ struct TimelineView: View {
             selected: model.selectedID == span.id,
             onSelect: {
                 model.selectedID = span.id
-                if span.track == .video || span.track == .split {
-                    model.destinationTrack = span.track
-                }
+                select(track: span.track, lane: span.lane)
             },
-            onMove: { delta in commitMove(span, delta: delta) },
+            onMove: { translation in commitMove(span, translation: translation) },
             onTrimLeading: { delta in commitTrim(span, edge: .leading, delta: delta) },
             onTrimTrailing: { delta in commitTrim(span, edge: .trailing, delta: delta) }
         )
@@ -130,12 +223,10 @@ struct TimelineView: View {
             }
     }
 
-    private func seek(on track: Track) -> some Gesture {
+    private func seek(on track: Track, lane: Int) -> some Gesture {
         DragGesture(minimumDistance: 0)
             .onChanged { value in
-                if track == .video || track == .split {
-                    model.destinationTrack = track
-                }
+                select(track: track, lane: lane)
                 model.seek(Double(value.location.x) / model.pixelsPerSecond)
             }
     }
@@ -181,8 +272,10 @@ struct TimelineView: View {
             }
     }
 
-    private func spans(_ track: Track) -> [ClipSpan] {
-        model.project?.timeline.spans().filter { $0.track == track } ?? []
+    private func spans(_ track: Track, lane: Int) -> [ClipSpan] {
+        model.project?.timeline.spans().filter { span in
+            span.track == track && (track != .overlay || span.lane == lane)
+        } ?? []
     }
 
     private func contentWidth(minimum: CGFloat) -> CGFloat {
@@ -201,22 +294,33 @@ struct TimelineView: View {
         return URL(fileURLWithPath: path).deletingPathExtension().lastPathComponent
     }
 
-    private func commitMove(_ span: ClipSpan, delta: CGFloat) {
-        let seconds = delta / model.pixelsPerSecond
+    private func commitMove(_ span: ClipSpan, translation: CGSize) {
+        let seconds = translation.width / model.pixelsPerSecond
         if span.track == .audio {
             Task {
-                await model.perform(.shift(id: span.id, start: span.start + seconds, duration: nil), name: "Move")
+                await model.perform(.shift(id: span.id, start: span.start + seconds, duration: nil, lane: nil), name: "Move")
             }
             return
         }
         if span.track == .overlay {
+            let rowDelta = Int((translation.height / 58).rounded())
+            let laneCount = model.project?.timeline.overlayLanes ?? 1
+            let lane = min(max(0, span.lane - rowDelta), max(0, laneCount - 1))
             Task {
-                await model.perform(.shift(id: span.id, start: span.start + seconds, duration: nil), name: "Move")
+                await model.perform(
+                    .shift(
+                        id: span.id,
+                        start: span.start + seconds,
+                        duration: nil,
+                        lane: lane == span.lane ? nil : lane
+                    ),
+                    name: "Move"
+                )
             }
             return
         }
-        let video = spans(span.track)
-        let mid = (span.start + span.end) / 2 * model.pixelsPerSecond + delta
+        let video = spans(span.track, lane: 0)
+        let mid = (span.start + span.end) / 2 * model.pixelsPerSecond + translation.width
         var index = 0
         for other in video where other.id != span.id {
             let otherMid = (other.start + other.end) / 2 * model.pixelsPerSecond
@@ -257,7 +361,7 @@ struct TimelineView: View {
                 let length = span.end - span.start
                 Task {
                     await model.perform(
-                        .shift(id: span.id, start: span.start + seconds, duration: length - seconds),
+                        .shift(id: span.id, start: span.start + seconds, duration: length - seconds, lane: nil),
                         name: "Trim"
                     )
                 }
@@ -265,7 +369,7 @@ struct TimelineView: View {
                 let length = span.end - span.start
                 Task {
                     await model.perform(
-                        .shift(id: span.id, start: span.start, duration: length + seconds),
+                        .shift(id: span.id, start: span.start, duration: length + seconds, lane: nil),
                         name: "Trim"
                     )
                 }
@@ -299,11 +403,11 @@ private struct ClipBlock: View {
     var color: Color
     var selected: Bool
     var onSelect: () -> Void
-    var onMove: (CGFloat) -> Void
+    var onMove: (CGSize) -> Void
     var onTrimLeading: (CGFloat) -> Void
     var onTrimTrailing: (CGFloat) -> Void
 
-    @State private var offset: CGFloat = 0
+    @State private var offset: CGSize = .zero
 
     var body: some View {
         ZStack {
@@ -320,13 +424,13 @@ private struct ClipBlock: View {
             RoundedRectangle(cornerRadius: 6)
                 .stroke(selected ? Color.white : Color.white.opacity(0.2), lineWidth: selected ? 2 : 1)
         )
-        .offset(x: offset)
+        .offset(offset)
         .gesture(
             DragGesture(minimumDistance: 4)
-                .onChanged { offset = $0.translation.width }
+                .onChanged { offset = $0.translation }
                 .onEnded { value in
-                    offset = 0
-                    onMove(value.translation.width)
+                    offset = .zero
+                    onMove(value.translation)
                 }
         )
         .onTapGesture { onSelect() }

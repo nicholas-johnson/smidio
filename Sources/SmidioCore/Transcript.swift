@@ -130,7 +130,22 @@ public struct Transcript: Equatable, Sendable {
             withJSONObject: object,
             options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
         )
-        return String(decoding: data, as: UTF8.self) + "\n"
+        return Self.shortenDoubles(String(decoding: data, as: UTF8.self)) + "\n"
+    }
+
+    /// JSONSerialization prints some millisecond values with a long binary tail.
+    private static func shortenDoubles(_ text: String) -> String {
+        guard let regex = try? NSRegularExpression(pattern: #"-?\d+\.\d{6,}"#) else { return text }
+        var result = text
+        let matches = regex.matches(in: result, range: NSRange(result.startIndex..., in: result))
+        for match in matches.reversed() {
+            guard let range = Range(match.range, in: result), let value = Double(result[range]) else { continue }
+            var formatted = String(format: "%.3f", value)
+            while formatted.hasSuffix("0") { formatted.removeLast() }
+            if formatted.hasSuffix(".") { formatted.removeLast() }
+            result.replaceSubrange(range, with: formatted)
+        }
+        return result
     }
 }
 

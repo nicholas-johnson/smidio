@@ -145,7 +145,7 @@ final class TranscriptTests: XCTestCase {
         XCTAssertEqual(all.map(\.media), ["media/talk.mp4"])
     }
 
-    func testSourceOnlyMediaKeepsFileTimes() {
+    func testSourceOnlyMediaKeepsFileTimes() throws {
         let timeline = Timeline(name: "Cut", preset: .youtube)
         let transcript = Transcripts.assemble(
             timeline: timeline,
@@ -160,6 +160,18 @@ final class TranscriptTests: XCTestCase {
         XCTAssertEqual(transcript.words[0].start, 1.5)
         XCTAssertEqual(transcript.words[0].sourceIn, 1.5)
         XCTAssertEqual(transcript.words[0].timecode, "00:00:01:15")
+        let awkward = Transcripts.assemble(
+            timeline: timeline,
+            parts: [
+                (
+                    TranscriptTarget(media: "media/talk.mp4", clipID: nil, sourceOnly: true),
+                    [SpokenSegment(words: [SpokenWord(text: "beta", start: 0.421, end: 0.88, confidence: 0.55)])]
+                ),
+            ]
+        )
+        let json = try awkward.json()
+        XCTAssertTrue(json.contains("0.421"))
+        XCTAssertFalse(json.contains("999999"))
     }
 
     func testTargets() throws {
