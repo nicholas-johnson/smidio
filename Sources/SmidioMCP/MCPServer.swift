@@ -1,0 +1,502 @@
+import Foundation
+import SmidioCore
+
+@main
+struct SmidioMCP {
+    static func main() async {
+        let server = MCPServer()
+        do {
+            try await server.run()
+        } catch {
+            FileHandle.standardError.write(Data("smidio-mcp: \(error.localizedDescription)\n".utf8))
+            exit(1)
+        }
+    }
+}
+
+struct MCPServer {
+    func run() async throws {
+        while let body = try readMessage() {
+            guard let object = try JSONSerialization.jsonObject(with: body) as? [String: Any] else { continue }
+            await handle(object)
+        }
+    }
+
+    private func handle(_ object: [String: Any]) async {
+        let method = object["method"] as? String ?? ""
+        let id = object["id"]
+        let params = object["params"] as? [String: Any] ?? [:]
+        if id == nil || id is NSNull {
+            return
+        }
+        switch method {
+        case "initialize":
+            let requested = (params["protocolVersion"] as? String) ?? "2024-11-05"
+            let version = supported.contains(requested) ? requested : "2024-11-05"
+            reply(id: id, result: [
+                "protocolVersion": version,
+                "capabilities": ["tools": ["listChanged": false]],
+                "serverInfo": ["name": "smidio", "version": "1.0.0"],
+            ])
+        case "ping":
+            reply(id: id, result: [:])
+        case "tools/list":
+            reply(id: id, result: ["tools": toolDefinitions])
+        case "tools/call":
+            let name = params["name"] as? String ?? ""
+            let args = params["arguments"] as? [String: Any] ?? [:]
+            let outcome = await call(name, args)
+            reply(id: id, result: [
+                "content": [["type": "text", "text": outcome.text]],
+                "isError": outcome.isError,
+            ])
+        default:
+            replyError(id: id, code: -32601, message: "Method not found: \(method)")
+        }
+    }
+
+    private struct Outcome {
+        var text: String
+        var isError: Bool
+    }
+
+    private func call(_ name: String, _ args: [String: Any]) async -> Outcome {
+        do {
+            let text = try await dispatch(name, args)
+            return Outcome(text: text, isError: false)
+        } catch {
+            let message = (error as? SmidioError)?.description ?? error.localizedDescription
+            return Outcome(text: JSONResult.failure(message), isError: true)
+        }
+    }
+
+    private func dispatch(_ name: String, _ args: [String: Any]) async throws -> String {
+        switch name {
+        case "project_create":
+            let directory = try requiredString(args, "directory")
+            let preset = try optionalPreset(args["preset"]) ?? .youtube
+            let project = try ProjectStore.create(at: pathURL(directory, directory: true), preset: preset)
+            return try JSONResult.success(project: project)
+        case "project_info":
+            let project = try ProjectStore.open(at: try projectURL(args))
+            return try JSONResult.success(project: project)
+        case "import_media":
+            let project = try ProjectStore.open(at: try projectURL(args))
+            let file = try requiredString(args, "file")
+            let media = try ProjectStore.importMedia(from: pathURL(file, directory: false), into: project)
+            return try JSONResult.success(project: project, media: media)
+        case "clips_list":
+            let project = try ProjectStore.open(at: try projectURL(args))
+            return try JSONResult.success(project: project)
+        case "clips_add":
+            var project = try ProjectStore.open(at: try projectURL(args))
+            let track = try requiredTrack(args["track"])
+            let media = try requiredString(args, "media")
+            let result = try await ProjectStore.apply(
+                .add(
+                    track: track,
+                    media: media,
+                    sourceIn: optionalDouble(args["in"]),
+                    sourceOut: optionalDouble(args["out"]),
+                    duration: optionalDouble(args["duration"]),
+                    index: optionalInt(args["index"]),
+                    start: optionalDouble(args["start"])
+                ),
+                to: &project
+            )
+            return try JSONResult.success(project: project, createdIDs: result.createdIDs)
+        case "clips_trim":
+            var project = try ProjectStore.open(at: try projectURL(args))
+            let result = try await ProjectStore.apply(
+                .trim(
+                    id: try requiredString(args, "id"),
+                    sourceIn: optionalDouble(args["in"]),
+                    sourceOut: optionalDouble(args["out"]),
+                    duration: optionalDouble(args["duration"])
+                ),
+                to: &project
+            )
+            return try JSONResult.success(project: project, createdIDs: result.createdIDs)
+        case "clips_reorder":
+            var project = try ProjectStore.open(at: try projectURL(args))
+            let result = try await ProjectStore.apply(
+                .reorder(id: try requiredString(args, "id"), index: try requiredInt(args, "index")),
+                to: &project
+            )
+            return try JSONResult.success(project: project, createdIDs: result.createdIDs)
+        case "clips_shift":
+            var project = try ProjectStore.open(at: try projectURL(args))
+            let result = try await ProjectStore.apply(
+                .shift(
+                    id: try requiredString(args, "id"),
+                    start: try requiredDouble(args, "start"),
+                    duration: optionalDouble(args["duration"])
+                ),
+                to: &project
+            )
+            return try JSONResult.success(project: project, createdIDs: result.createdIDs)
+        case "clips_place":
+            var project = try ProjectStore.open(at: try projectURL(args))
+            let result = try await ProjectStore.apply(
+                .place(
+                    id: try requiredString(args, "id"),
+                    x: try requiredDouble(args, "x"),
+                    y: try requiredDouble(args, "y"),
+                    width: try requiredDouble(args, "width"),
+                    height: try requiredDouble(args, "height")
+                ),
+                to: &project
+            )
+            return try JSONResult.success(project: project, createdIDs: result.createdIDs)
+        case "clips_split":
+            var project = try ProjectStore.open(at: try projectURL(args))
+            let result = try await ProjectStore.apply(
+                .split(id: try requiredString(args, "id"), at: try requiredDouble(args, "at")),
+                to: &project
+            )
+            return try JSONResult.success(project: project, createdIDs: result.createdIDs)
+        case "clips_remove":
+            var project = try ProjectStore.open(at: try projectURL(args))
+            let result = try await ProjectStore.apply(.remove(id: try requiredString(args, "id")), to: &project)
+            return try JSONResult.success(project: project, createdIDs: result.createdIDs)
+        case "timelines_list":
+            let project = try ProjectStore.open(at: try projectURL(args))
+            return try JSONResult.success(project: project)
+        case "timelines_add":
+            var project = try ProjectStore.open(at: try projectURL(args))
+            try ProjectStore.addTimeline(
+                named: try requiredString(args, "name"),
+                preset: try optionalPreset(args["preset"]) ?? .youtube,
+                to: &project
+            )
+            return try JSONResult.success(project: project)
+        case "timelines_use":
+            var project = try ProjectStore.open(at: try projectURL(args))
+            try ProjectStore.activate(try requiredString(args, "name"), in: &project)
+            return try JSONResult.success(project: project)
+        case "timelines_remove":
+            var project = try ProjectStore.open(at: try projectURL(args))
+            try ProjectStore.removeTimeline(named: try requiredString(args, "name"), from: &project)
+            return try JSONResult.success(project: project)
+        case "layout_set":
+            var project = try ProjectStore.open(at: try projectURL(args))
+            let layout = try requiredLayout(args["layout"])
+            let result = try await ProjectStore.apply(.setLayout(layout), to: &project)
+            return try JSONResult.success(project: project, createdIDs: result.createdIDs)
+        case "export":
+            let project = try ProjectStore.open(at: try projectURL(args))
+            let preset = try optionalPreset(args["preset"])
+            let output = optionalString(args["out"]).map { pathURL($0, directory: false) }
+            let url = try await Exporter.export(project: project, preset: preset, to: output)
+            return try JSONResult.success(
+                project: project,
+                output: ProjectStore.displayPath(url, project: project)
+            )
+        default:
+            throw SmidioError.io("Unknown tool \(name).")
+        }
+    }
+
+    private let supported = ["2024-11-05", "2025-03-26", "2025-06-18"]
+
+    private var toolDefinitions: [[String: Any]] {
+        [
+            tool(
+                "project_create",
+                "Create a Smidio project folder with media/ and one timeline.",
+                [
+                    "directory": stringProp("Absolute path of the new project folder."),
+                    "preset": stringProp("youtube, shorts, or tiktok. Defaults to youtube."),
+                ],
+                ["directory"]
+            ),
+            tool(
+                "project_info",
+                "Read the active timeline, its layout and orientation, and the list of timelines.",
+                ["project": stringProp("Absolute path of the project folder.")],
+                ["project"]
+            ),
+            tool(
+                "import_media",
+                "Copy a video or image into the project's media folder. Does not add it to the timeline.",
+                [
+                    "project": stringProp("Absolute path of the project folder."),
+                    "file": stringProp("Absolute path of the file to copy."),
+                ],
+                ["project", "file"]
+            ),
+            tool(
+                "clips_list",
+                "List clips. spans gives each clip's start and end on the timeline.",
+                ["project": stringProp("Absolute path of the project folder.")],
+                ["project"]
+            ),
+            tool(
+                "clips_add",
+                "Add a file that already lives in media/. Video files go on the video track. Images can go on either track. Overlay images get a default rectangle.",
+                [
+                    "project": stringProp("Absolute path of the project folder."),
+                    "track": stringProp("video, split, or overlay. split is the second pane and turns split screen on."),
+                    "media": stringProp("Project-relative path, such as media/clip.mp4."),
+                    "in": numberProp("Source in point, in seconds."),
+                    "out": numberProp("Source out point, in seconds."),
+                    "duration": numberProp("Length in seconds when out is omitted. Stills default to 5."),
+                    "index": numberProp("Insert index on the video track."),
+                    "start": numberProp("Overlay start time, in seconds. Defaults to 0."),
+                ],
+                ["project", "track", "media"]
+            ),
+            tool(
+                "clips_trim",
+                "Trim a video clip's source in and out, or set an overlay duration.",
+                [
+                    "project": stringProp("Absolute path of the project folder."),
+                    "id": stringProp("Clip id."),
+                    "in": numberProp("New source in point, in seconds."),
+                    "out": numberProp("New source out point, in seconds."),
+                    "duration": numberProp("New length in seconds. Required for overlay clips."),
+                ],
+                ["project", "id"]
+            ),
+            tool(
+                "clips_reorder",
+                "Move a video clip to an index. The video track stays magnetic, with no gaps.",
+                [
+                    "project": stringProp("Absolute path of the project folder."),
+                    "id": stringProp("Video clip id."),
+                    "index": numberProp("Index in the final video list."),
+                ],
+                ["project", "id", "index"]
+            ),
+            tool(
+                "clips_shift",
+                "Move an overlay along the timeline.",
+                [
+                    "project": stringProp("Absolute path of the project folder."),
+                    "id": stringProp("Overlay clip id."),
+                    "start": numberProp("New start time, in seconds."),
+                    "duration": numberProp("Optional new duration, in seconds."),
+                ],
+                ["project", "id", "start"]
+            ),
+            tool(
+                "clips_place",
+                "Place an overlay on the canvas. x, y, width, and height are fractions of the frame, origin top-left.",
+                [
+                    "project": stringProp("Absolute path of the project folder."),
+                    "id": stringProp("Overlay clip id."),
+                    "x": numberProp("Left edge, 0 to 1."),
+                    "y": numberProp("Top edge, 0 to 1."),
+                    "width": numberProp("Width, 0 to 1."),
+                    "height": numberProp("Height, 0 to 1."),
+                ],
+                ["project", "id", "x", "y", "width", "height"]
+            ),
+            tool(
+                "clips_split",
+                "Split a video clip at a timeline time. The time must sit strictly inside the clip.",
+                [
+                    "project": stringProp("Absolute path of the project folder."),
+                    "id": stringProp("Video clip id."),
+                    "at": numberProp("Timeline time, in seconds."),
+                ],
+                ["project", "id", "at"]
+            ),
+            tool(
+                "clips_remove",
+                "Remove a clip from either track.",
+                [
+                    "project": stringProp("Absolute path of the project folder."),
+                    "id": stringProp("Clip id."),
+                ],
+                ["project", "id"]
+            ),
+            tool(
+                "timelines_list",
+                "List every timeline in the project and which one is active.",
+                ["project": stringProp("Absolute path of the project folder.")],
+                ["project"]
+            ),
+            tool(
+                "timelines_add",
+                "Add a named timeline and switch to it. Use a shorts or tiktok preset for a portrait cut, and youtube for landscape.",
+                [
+                    "project": stringProp("Absolute path of the project folder."),
+                    "name": stringProp("Timeline name. Letters, numbers, spaces, hyphens, and underscores."),
+                    "preset": stringProp("youtube, shorts, or tiktok. Defaults to youtube."),
+                ],
+                ["project", "name"]
+            ),
+            tool(
+                "timelines_use",
+                "Switch the active timeline. Later clip and export calls edit that timeline.",
+                [
+                    "project": stringProp("Absolute path of the project folder."),
+                    "name": stringProp("Timeline name."),
+                ],
+                ["project", "name"]
+            ),
+            tool(
+                "timelines_remove",
+                "Remove a timeline. The project keeps at least one.",
+                [
+                    "project": stringProp("Absolute path of the project folder."),
+                    "name": stringProp("Timeline name."),
+                ],
+                ["project", "name"]
+            ),
+            tool(
+                "layout_set",
+                "Set the active timeline to a single frame or a split screen. Landscape splits left and right. Portrait splits top and bottom.",
+                [
+                    "project": stringProp("Absolute path of the project folder."),
+                    "layout": stringProp("single or split."),
+                ],
+                ["project", "layout"]
+            ),
+            tool(
+                "export",
+                "Render the timeline to an mp4. Defaults to exports/<preset>.mp4.",
+                [
+                    "project": stringProp("Absolute path of the project folder."),
+                    "preset": stringProp("youtube, shorts, or tiktok. Defaults to the project preset."),
+                    "out": stringProp("Output file path. Absolute, or relative to the project."),
+                ],
+                ["project"]
+            ),
+        ]
+    }
+
+    private func tool(_ name: String, _ description: String, _ properties: [String: Any], _ required: [String]) -> [String: Any] {
+        [
+            "name": name,
+            "description": description,
+            "inputSchema": [
+                "type": "object",
+                "properties": properties,
+                "required": required,
+            ],
+        ]
+    }
+
+    private func stringProp(_ description: String) -> [String: Any] {
+        ["type": "string", "description": description]
+    }
+
+    private func numberProp(_ description: String) -> [String: Any] {
+        ["type": "number", "description": description]
+    }
+}
+
+extension MCPServer {
+    fileprivate func readMessage() throws -> Data? {
+        let stdin = FileHandle.standardInput
+        let delimiter = Data("\r\n\r\n".utf8)
+        var header = Data()
+        while header.count < delimiter.count || header.suffix(delimiter.count) != delimiter {
+            let byte = stdin.readData(ofLength: 1)
+            if byte.isEmpty { return nil }
+            header.append(byte)
+            if header.count > 16_384 { throw SmidioError.io("MCP header is too large.") }
+        }
+        let headerText = String(decoding: header, as: UTF8.self)
+        guard let lengthLine = headerText.split(separator: "\r\n").first(where: {
+            $0.lowercased().hasPrefix("content-length:")
+        }) else {
+            throw SmidioError.io("MCP message is missing Content-Length.")
+        }
+        let raw = lengthLine.split(separator: ":", maxSplits: 1).last.map { $0.trimmingCharacters(in: .whitespaces) } ?? ""
+        guard let length = Int(raw), length >= 0 else {
+            throw SmidioError.io("MCP Content-Length is invalid.")
+        }
+        var body = Data()
+        while body.count < length {
+            let chunk = stdin.readData(ofLength: length - body.count)
+            if chunk.isEmpty { return nil }
+            body.append(chunk)
+        }
+        return body
+    }
+
+    fileprivate func reply(id: Any?, result: [String: Any]) {
+        write(["jsonrpc": "2.0", "id": id ?? NSNull(), "result": result])
+    }
+
+    fileprivate func replyError(id: Any?, code: Int, message: String) {
+        write([
+            "jsonrpc": "2.0",
+            "id": id ?? NSNull(),
+            "error": ["code": code, "message": message],
+        ])
+    }
+
+    private func write(_ object: [String: Any]) {
+        guard let data = try? JSONSerialization.data(withJSONObject: object) else { return }
+        let header = "Content-Length: \(data.count)\r\n\r\n"
+        FileHandle.standardOutput.write(Data(header.utf8))
+        FileHandle.standardOutput.write(data)
+    }
+}
+
+private func projectURL(_ args: [String: Any]) throws -> URL {
+    pathURL(try requiredString(args, "project"), directory: true)
+}
+
+private func pathURL(_ path: String, directory: Bool) -> URL {
+    URL(fileURLWithPath: (path as NSString).expandingTildeInPath, isDirectory: directory)
+}
+
+private func requiredString(_ args: [String: Any], _ key: String) throws -> String {
+    guard let value = optionalString(args[key]), !value.isEmpty else {
+        throw SmidioError.io("Missing \(key).")
+    }
+    return value
+}
+
+private func optionalString(_ value: Any?) -> String? {
+    value as? String
+}
+
+private func requiredDouble(_ args: [String: Any], _ key: String) throws -> Double {
+    guard let value = optionalDouble(args[key]) else { throw SmidioError.io("Missing \(key).") }
+    return value
+}
+
+private func optionalDouble(_ value: Any?) -> Double? {
+    if let number = value as? NSNumber { return number.doubleValue }
+    if let text = value as? String, let number = Double(text) { return number }
+    return nil
+}
+
+private func requiredInt(_ args: [String: Any], _ key: String) throws -> Int {
+    guard let value = optionalInt(args[key]) else { throw SmidioError.io("Missing \(key).") }
+    return value
+}
+
+private func optionalInt(_ value: Any?) -> Int? {
+    if let number = value as? NSNumber { return number.intValue }
+    if let text = value as? String, let number = Int(text) { return number }
+    return nil
+}
+
+private func requiredTrack(_ value: Any?) throws -> Track {
+    guard let raw = value as? String, let track = Track(rawValue: raw) else {
+        throw SmidioError.io("track must be video, split, or overlay.")
+    }
+    return track
+}
+
+private func requiredLayout(_ value: Any?) throws -> FrameLayout {
+    guard let raw = value as? String, let layout = FrameLayout(rawValue: raw) else {
+        throw SmidioError.io("layout must be single or split.")
+    }
+    return layout
+}
+
+private func optionalPreset(_ value: Any?) throws -> Preset? {
+    guard let raw = value as? String, !raw.isEmpty else { return nil }
+    guard let preset = Preset(rawValue: raw) else {
+        throw SmidioError.io("preset must be youtube, shorts, or tiktok.")
+    }
+    return preset
+}

@@ -1,0 +1,81 @@
+import AVFoundation
+import CoreGraphics
+import Foundation
+import ImageIO
+
+public enum MediaPaths {
+    public static func normalize(_ path: String) throws -> String {
+        let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { throw SmidioError.mediaOutsideProject(path) }
+        if trimmed.hasPrefix("/") { throw SmidioError.mediaOutsideProject(path) }
+        let parts = trimmed.split(separator: "/").map(String.init)
+        guard !parts.isEmpty, !parts.contains(".."), !parts.contains("") else {
+            throw SmidioError.mediaOutsideProject(path)
+        }
+        guard parts.first == "media" else { throw SmidioError.mediaOutsideProject(path) }
+        return parts.joined(separator: "/")
+    }
+
+    public static func resolve(_ relative: String, root: URL) throws -> URL {
+        let normal = try normalize(relative)
+        let root = root.standardizedFileURL
+        let url = root.appendingPathComponent(normal).standardizedFileURL
+        let rootPath = root.path.hasSuffix("/") ? root.path : root.path + "/"
+        guard url.path.hasPrefix(rootPath) else { throw SmidioError.mediaOutsideProject(relative) }
+        return url
+    }
+
+    public static func isImageExtension(_ url: URL) -> Bool {
+        let ext = url.pathExtension.lowercased()
+        return ["png", "jpg", "jpeg", "heic", "heif", "gif", "tif", "tiff", "bmp", "webp"].contains(ext)
+    }
+}
+
+public struct DiskMediaCatalog: MediaCatalog, Sendable {
+    public var root: URL
+
+    public init(root: URL) {
+        self.root = root
+    }
+
+    public func kind(of relativePath: String) async throws -> MediaKind {
+        let url = try MediaPaths.resolve(relativePath, root: root)
+        guard FileManager.default.fileExists(atPath: url.path) else {
+            throw SmidioError.mediaNotFound(relativePath)
+        }
+        if MediaPaths.isImageExtension(url) {
+            let size = ImageFiles.pixelSize(url) ?? (width: 0, height: 0)
+            return .image(width: size.width, height: size.height)
+        }
+        return try await VideoProbe.kind(url: url, label: relativePath)
+    }
+}
+
+public enum ImageFiles {
+    public static func pixelSize(_ url: URL) -> (width: Int, height: Int)? {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
+        else { return nil }
+        let width = props[kCGImagePropertyPixelWidth] as? Int ?? 0
+        let height = props[kCGImagePropertyPixelHeight] as? Int ?? 0
+        guard width > 0, height > 0 else { return nil }
+        return (width, height)
+    }
+
+    public static func cgImage(_ url: URL) -> CGImage? {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+        return CGImageSourceCreateImageAtIndex(source, 0, nil)
+    }
+}
+
+enum VideoProbe {
+    static func kind(url: URL, label: String) async throws -> MediaKind {
+        let asset = AVURLAsset(url: url)
+        let duration = try await asset.load(.duration)
+        let seconds = duration.seconds
+        guard seconds.isFinite, seconds > 0 else { throw SmidioError.unsupportedMedia(label) }
+        let tracks = try await asset.loadTracks(withMediaType: .video)
+        guard !tracks.isEmpty else { throw SmidioError.unsupportedMedia(label) }
+        return .video(duration: seconds)
+    }
+}

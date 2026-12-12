@@ -1,0 +1,378 @@
+import ArgumentParser
+import Foundation
+import SmidioCore
+
+extension Preset: ExpressibleByArgument {}
+extension Track: ExpressibleByArgument {}
+extension FrameLayout: ExpressibleByArgument {}
+
+@main
+struct SmidioCLI: AsyncParsableCommand {
+    static let configuration = CommandConfiguration(
+        commandName: "smidio",
+        abstract: "Edit a Smidio folder project.",
+        subcommands: [
+            ProjectCommand.self,
+            TimelinesCommand.self,
+            LayoutCommand.self,
+            ImportCommand.self,
+            ClipsCommand.self,
+            ExportCommand.self,
+        ]
+    )
+}
+
+struct ProjectOptions: ParsableArguments {
+    @Option(name: .long, help: "Project folder. Defaults to the current directory.")
+    var project: String?
+
+    func url() -> URL {
+        if let project {
+            return URL(fileURLWithPath: expand(project), isDirectory: true)
+        }
+        return URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
+    }
+}
+
+struct ProjectCommand: AsyncParsableCommand {
+    static let configuration = CommandConfiguration(
+        commandName: "project",
+        abstract: "Create or inspect a project folder.",
+        subcommands: [Create.self, Info.self]
+    )
+
+    struct Create: AsyncParsableCommand {
+        @Argument(help: "Folder to create.")
+        var directory: String
+
+        @Option(help: "youtube, shorts, or tiktok.")
+        var preset: Preset = .youtube
+
+        func run() async throws {
+            await runCommand {
+                let url = URL(fileURLWithPath: expand(directory), isDirectory: true)
+                let project = try ProjectStore.create(at: url, preset: preset)
+                return try JSONResult.success(project: project)
+            }
+        }
+    }
+
+    struct Info: AsyncParsableCommand {
+        @OptionGroup var options: ProjectOptions
+
+        func run() async throws {
+            await runCommand {
+                let project = try ProjectStore.open(at: options.url())
+                return try JSONResult.success(project: project)
+            }
+        }
+    }
+}
+
+struct ImportCommand: AsyncParsableCommand {
+    static let configuration = CommandConfiguration(
+        commandName: "import",
+        abstract: "Copy a file into the project's media folder."
+    )
+
+    @OptionGroup var options: ProjectOptions
+
+    @Argument(help: "Video or image file to copy.")
+    var file: String
+
+    func run() async throws {
+        await runCommand {
+            let project = try ProjectStore.open(at: options.url())
+            let source = URL(fileURLWithPath: expand(file))
+            let media = try ProjectStore.importMedia(from: source, into: project)
+            return try JSONResult.success(project: project, media: media)
+        }
+    }
+}
+
+struct ClipsCommand: AsyncParsableCommand {
+    static let configuration = CommandConfiguration(
+        commandName: "clips",
+        abstract: "List or edit clips.",
+        subcommands: [
+            List.self, Add.self, Trim.self, Reorder.self, Shift.self, Place.self, Split.self, Remove.self,
+        ],
+        defaultSubcommand: List.self
+    )
+
+    struct List: AsyncParsableCommand {
+        static let configuration = CommandConfiguration(abstract: "List clips and where they sit on the timeline.")
+
+        @OptionGroup var options: ProjectOptions
+
+        func run() async throws {
+            await runCommand {
+                let project = try ProjectStore.open(at: options.url())
+                return try JSONResult.success(project: project)
+            }
+        }
+    }
+
+    struct Add: AsyncParsableCommand {
+        static let configuration = CommandConfiguration(abstract: "Add a media file that is already in the project.")
+
+        @OptionGroup var options: ProjectOptions
+        @Option(help: "video, split, or overlay. split is the second pane.") var track: Track
+        @Option(help: "Path relative to the project, such as media/clip.mp4.") var media: String
+        @Option(name: .customLong("in"), help: "Source in point, in seconds.") var sourceIn: Double?
+        @Option(name: .customLong("out"), help: "Source out point, in seconds.") var sourceOut: Double?
+        @Option(help: "Clip length in seconds when --out is omitted.") var duration: Double?
+        @Option(help: "Insert index on the video track.") var index: Int?
+
+        func run() async throws {
+            await runCommand {
+                var project = try ProjectStore.open(at: options.url())
+                let result = try await ProjectStore.apply(
+                    .add(
+                        track: track,
+                        media: media,
+                        sourceIn: sourceIn,
+                        sourceOut: sourceOut,
+                        duration: duration,
+                        index: index,
+                        start: nil
+                    ),
+                    to: &project
+                )
+                return try JSONResult.success(project: project, createdIDs: result.createdIDs)
+            }
+        }
+    }
+
+    struct Trim: AsyncParsableCommand {
+        static let configuration = CommandConfiguration(abstract: "Trim a video clip, or set an overlay's duration.")
+
+        @OptionGroup var options: ProjectOptions
+        @Argument var id: String
+        @Option(name: .customLong("in")) var sourceIn: Double?
+        @Option(name: .customLong("out")) var sourceOut: Double?
+        @Option var duration: Double?
+
+        func run() async throws {
+            await runCommand {
+                var project = try ProjectStore.open(at: options.url())
+                let result = try await ProjectStore.apply(
+                    .trim(id: id, sourceIn: sourceIn, sourceOut: sourceOut, duration: duration),
+                    to: &project
+                )
+                return try JSONResult.success(project: project, createdIDs: result.createdIDs)
+            }
+        }
+    }
+
+    struct Reorder: AsyncParsableCommand {
+        static let configuration = CommandConfiguration(abstract: "Move a video clip to a new index.")
+
+        @OptionGroup var options: ProjectOptions
+        @Argument var id: String
+        @Option var index: Int
+
+        func run() async throws {
+            await runCommand {
+                var project = try ProjectStore.open(at: options.url())
+                let result = try await ProjectStore.apply(.reorder(id: id, index: index), to: &project)
+                return try JSONResult.success(project: project, createdIDs: result.createdIDs)
+            }
+        }
+    }
+
+    struct Shift: AsyncParsableCommand {
+        static let configuration = CommandConfiguration(abstract: "Move an overlay in time.")
+
+        @OptionGroup var options: ProjectOptions
+        @Argument var id: String
+        @Option(help: "New start time, in seconds.") var start: Double
+
+        func run() async throws {
+            await runCommand {
+                var project = try ProjectStore.open(at: options.url())
+                let result = try await ProjectStore.apply(.shift(id: id, start: start, duration: nil), to: &project)
+                return try JSONResult.success(project: project, createdIDs: result.createdIDs)
+            }
+        }
+    }
+
+    struct Place: AsyncParsableCommand {
+        static let configuration = CommandConfiguration(
+            abstract: "Place an overlay. Coordinates are top-left, from 0 to 1."
+        )
+
+        @OptionGroup var options: ProjectOptions
+        @Argument var id: String
+        @Option var x: Double
+        @Option var y: Double
+        @Option var width: Double
+        @Option var height: Double
+
+        func run() async throws {
+            await runCommand {
+                var project = try ProjectStore.open(at: options.url())
+                let result = try await ProjectStore.apply(
+                    .place(id: id, x: x, y: y, width: width, height: height),
+                    to: &project
+                )
+                return try JSONResult.success(project: project, createdIDs: result.createdIDs)
+            }
+        }
+    }
+
+    struct Split: AsyncParsableCommand {
+        static let configuration = CommandConfiguration(abstract: "Split a video clip at a timeline time.")
+
+        @OptionGroup var options: ProjectOptions
+        @Argument var id: String
+        @Option(name: .long, help: "Timeline time, in seconds.") var at: Double
+
+        func run() async throws {
+            await runCommand {
+                var project = try ProjectStore.open(at: options.url())
+                let result = try await ProjectStore.apply(.split(id: id, at: at), to: &project)
+                return try JSONResult.success(project: project, createdIDs: result.createdIDs)
+            }
+        }
+    }
+
+    struct Remove: AsyncParsableCommand {
+        static let configuration = CommandConfiguration(abstract: "Remove a clip.")
+
+        @OptionGroup var options: ProjectOptions
+        @Argument var id: String
+
+        func run() async throws {
+            await runCommand {
+                var project = try ProjectStore.open(at: options.url())
+                let result = try await ProjectStore.apply(.remove(id: id), to: &project)
+                return try JSONResult.success(project: project, createdIDs: result.createdIDs)
+            }
+        }
+    }
+}
+
+struct TimelinesCommand: AsyncParsableCommand {
+    static let configuration = CommandConfiguration(
+        commandName: "timelines",
+        abstract: "List, add, switch, or remove timelines in one project.",
+        subcommands: [List.self, Add.self, Use.self, Remove.self],
+        defaultSubcommand: List.self
+    )
+
+    struct List: AsyncParsableCommand {
+        static let configuration = CommandConfiguration(abstract: "List timelines and show which one is active.")
+
+        @OptionGroup var options: ProjectOptions
+
+        func run() async throws {
+            await runCommand {
+                let project = try ProjectStore.open(at: options.url())
+                return try JSONResult.success(project: project)
+            }
+        }
+    }
+
+    struct Add: AsyncParsableCommand {
+        static let configuration = CommandConfiguration(abstract: "Add a timeline and switch to it.")
+
+        @OptionGroup var options: ProjectOptions
+        @Argument(help: "Name. Letters, numbers, spaces, hyphens, and underscores.") var name: String
+        @Option(help: "youtube, shorts, or tiktok.") var preset: Preset = .youtube
+
+        func run() async throws {
+            await runCommand {
+                var project = try ProjectStore.open(at: options.url())
+                try ProjectStore.addTimeline(named: name, preset: preset, to: &project)
+                return try JSONResult.success(project: project)
+            }
+        }
+    }
+
+    struct Use: AsyncParsableCommand {
+        static let configuration = CommandConfiguration(abstract: "Switch the active timeline.")
+
+        @OptionGroup var options: ProjectOptions
+        @Argument var name: String
+
+        func run() async throws {
+            await runCommand {
+                var project = try ProjectStore.open(at: options.url())
+                try ProjectStore.activate(name, in: &project)
+                return try JSONResult.success(project: project)
+            }
+        }
+    }
+
+    struct Remove: AsyncParsableCommand {
+        static let configuration = CommandConfiguration(abstract: "Remove a timeline. The last one stays.")
+
+        @OptionGroup var options: ProjectOptions
+        @Argument var name: String
+
+        func run() async throws {
+            await runCommand {
+                var project = try ProjectStore.open(at: options.url())
+                try ProjectStore.removeTimeline(named: name, from: &project)
+                return try JSONResult.success(project: project)
+            }
+        }
+    }
+}
+
+struct LayoutCommand: AsyncParsableCommand {
+    static let configuration = CommandConfiguration(
+        commandName: "layout",
+        abstract: "Use one frame, or a split screen. Landscape is side by side. Portrait is stacked."
+    )
+
+    @OptionGroup var options: ProjectOptions
+    @Argument(help: "single or split.") var layout: FrameLayout
+
+    func run() async throws {
+        await runCommand {
+            var project = try ProjectStore.open(at: options.url())
+            let result = try await ProjectStore.apply(.setLayout(layout), to: &project)
+            return try JSONResult.success(project: project, createdIDs: result.createdIDs)
+        }
+    }
+}
+
+struct ExportCommand: AsyncParsableCommand {
+    static let configuration = CommandConfiguration(
+        commandName: "export",
+        abstract: "Render the timeline. Defaults to exports/<preset>.mp4."
+    )
+
+    @OptionGroup var options: ProjectOptions
+    @Option(help: "Override the project preset for this render.") var preset: Preset?
+    @Option(name: .customLong("out"), help: "Output file.") var out: String?
+
+    func run() async throws {
+        await runCommand {
+            let project = try ProjectStore.open(at: options.url())
+            let output = out.map { URL(fileURLWithPath: expand($0)) }
+            let url = try await Exporter.export(project: project, preset: preset, to: output)
+            return try JSONResult.success(
+                project: project,
+                output: ProjectStore.displayPath(url, project: project)
+            )
+        }
+    }
+}
+
+private func expand(_ path: String) -> String {
+    (path as NSString).expandingTildeInPath
+}
+
+private func runCommand(_ body: () async throws -> String) async {
+    do {
+        let text = try await body()
+        FileHandle.standardOutput.write(Data(text.utf8))
+    } catch {
+        let message = (error as? SmidioError)?.description ?? error.localizedDescription
+        FileHandle.standardOutput.write(Data(JSONResult.failure(message).utf8))
+        exit(1)
+    }
+}

@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "smidio": {
+      "command": "swift",
+      "args": ["run", "smidio-mcp"]
+    }
+  }
+}

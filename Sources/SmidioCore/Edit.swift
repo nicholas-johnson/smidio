@@ -1,0 +1,369 @@
+import Foundation
+
+public enum MediaKind: Equatable, Sendable {
+    case video(duration: Double)
+    case image(width: Int, height: Int)
+}
+
+public protocol MediaCatalog: Sendable {
+    func kind(of relativePath: String) async throws -> MediaKind
+}
+
+public enum Edit: Sendable {
+    case add(
+        track: Track,
+        media: String,
+        sourceIn: Double?,
+        sourceOut: Double?,
+        duration: Double?,
+        index: Int?,
+        start: Double?
+    )
+    case trim(id: String, sourceIn: Double?, sourceOut: Double?, duration: Double?)
+    /// Moves an overlay. When `duration` is set, the overlay is resized in the same step.
+    case shift(id: String, start: Double, duration: Double?)
+    case place(id: String, x: Double, y: Double, width: Double, height: Double)
+    case reorder(id: String, index: Int)
+    case split(id: String, at: Double)
+    case remove(id: String)
+    case setPreset(Preset)
+    case setLayout(FrameLayout)
+}
+
+public struct ApplyResult: Equatable, Sendable {
+    public var createdIDs: [String]
+
+    public init(createdIDs: [String] = []) {
+        self.createdIDs = createdIDs
+    }
+}
+
+public enum TimelineEditor {
+    public static func apply(
+        _ edit: Edit,
+        to timeline: inout Timeline,
+        media: any MediaCatalog
+    ) async throws -> ApplyResult {
+        let fps = timeline.preset.fps
+        switch edit {
+        case let .add(track, path, sourceIn, sourceOut, duration, index, start):
+            let relative = try MediaPaths.normalize(path)
+            let kind = try await media.kind(of: relative)
+            switch track {
+            case .video, .split:
+                let clip = try videoClip(
+                    media: relative,
+                    kind: kind,
+                    sourceIn: sourceIn,
+                    sourceOut: sourceOut,
+                    duration: duration,
+                    fps: fps,
+                    existing: allIDs(timeline)
+                )
+                let count = track == .split ? timeline.split.count : timeline.video.count
+                let dest = min(max(0, index ?? count), count)
+                if track == .split {
+                    timeline.split.insert(clip, at: dest)
+                    timeline.layout = .split
+                } else {
+                    timeline.video.insert(clip, at: dest)
+                }
+                return ApplyResult(createdIDs: [clip.id])
+            case .overlay:
+                guard case .image(let width, let height) = kind else {
+                    throw SmidioError.imagesOnlyOnOverlay(relative)
+                }
+                if index != nil {
+                    throw SmidioError.io("index applies to the video track.")
+                }
+                let rect = Geometry.defaultOverlayRect(
+                    imageWidth: width,
+                    imageHeight: height,
+                    preset: timeline.preset
+                )
+                let clipDuration = try positiveDuration(duration ?? 5, fps: fps)
+                let clipStart = Timebase.snap(max(0, start ?? 0), fps: fps)
+                let clip = OverlayClip(
+                    id: nextID(prefix: "o", existing: allIDs(timeline)),
+                    media: relative,
+                    start: clipStart,
+                    duration: clipDuration,
+                    x: rect.x,
+                    y: rect.y,
+                    width: rect.width,
+                    height: rect.height
+                )
+                timeline.overlay.append(clip)
+                return ApplyResult(createdIDs: [clip.id])
+            }
+
+        case let .trim(id, sourceIn, sourceOut, duration):
+            if let located = lane(of: id, in: timeline) {
+                let existing = clip(at: located, in: timeline)
+                let kind = try await media.kind(of: existing.media)
+                var clip = existing
+                let limit: Double?
+                if case .video(let mediaDuration) = kind {
+                    limit = usableMediaDuration(mediaDuration, fps: fps)
+                } else {
+                    limit = nil
+                }
+                if let sourceIn {
+                    clip.sourceIn = Timebase.snap(sourceIn, fps: fps)
+                }
+                if let sourceOut {
+                    clip.sourceOut = Timebase.snap(sourceOut, fps: fps)
+                } else if let duration {
+                    clip.sourceOut = Timebase.snap(clip.sourceIn + duration, fps: fps)
+                }
+                try validateVideoRange(&clip, limit: limit, fps: fps)
+                write(clip, at: located, in: &timeline)
+                return ApplyResult()
+            }
+            if let index = timeline.overlay.firstIndex(where: { $0.id == id }) {
+                guard let duration else {
+                    throw SmidioError.io("Overlay trim needs a duration.")
+                }
+                timeline.overlay[index].duration = try positiveDuration(duration, fps: fps)
+                return ApplyResult()
+            }
+            throw SmidioError.clipNotFound(id)
+
+        case let .shift(id, start, duration):
+            guard let index = timeline.overlay.firstIndex(where: { $0.id == id }) else {
+                if lane(of: id, in: timeline) != nil {
+                    throw SmidioError.notOverlayClip(id)
+                }
+                throw SmidioError.clipNotFound(id)
+            }
+            timeline.overlay[index].start = Timebase.snap(max(0, start), fps: fps)
+            if let duration {
+                timeline.overlay[index].duration = try positiveDuration(duration, fps: fps)
+            }
+            return ApplyResult()
+
+        case let .place(id, x, y, width, height):
+            guard let index = timeline.overlay.firstIndex(where: { $0.id == id }) else {
+                if lane(of: id, in: timeline) != nil {
+                    throw SmidioError.notOverlayClip(id)
+                }
+                throw SmidioError.clipNotFound(id)
+            }
+            let rect = Geometry.clamp(x: x, y: y, width: width, height: height)
+            timeline.overlay[index].x = rect.x
+            timeline.overlay[index].y = rect.y
+            timeline.overlay[index].width = rect.width
+            timeline.overlay[index].height = rect.height
+            return ApplyResult()
+
+        case let .reorder(id, index):
+            guard let located = lane(of: id, in: timeline) else {
+                if timeline.overlay.contains(where: { $0.id == id }) {
+                    throw SmidioError.notVideoTrackClip(id)
+                }
+                throw SmidioError.clipNotFound(id)
+            }
+            var clips = laneClips(located.track, in: timeline)
+            let clip = clips.remove(at: located.index)
+            let dest = min(max(0, index), clips.count)
+            clips.insert(clip, at: dest)
+            writeLane(clips, track: located.track, in: &timeline)
+            return ApplyResult()
+
+        case let .split(id, at):
+            guard let located = lane(of: id, in: timeline) else {
+                if timeline.overlay.contains(where: { $0.id == id }) {
+                    throw SmidioError.notVideoTrackClip(id)
+                }
+                throw SmidioError.clipNotFound(id)
+            }
+            let span = timeline.span(id: id)
+            guard let span else { throw SmidioError.clipNotFound(id) }
+            let cut = Timebase.frames(at, fps: fps)
+            let start = Timebase.frames(span.start, fps: fps)
+            let end = Timebase.frames(span.end, fps: fps)
+            guard cut > start, cut < end else { throw SmidioError.splitNotInsideClip }
+            let clip = clip(at: located, in: timeline)
+            let sourceCutFrame = Timebase.frames(clip.sourceIn, fps: fps) + (cut - start)
+            let left = VideoClip(
+                id: clip.id,
+                media: clip.media,
+                sourceIn: clip.sourceIn,
+                sourceOut: Timebase.seconds(sourceCutFrame, fps: fps)
+            )
+            let right = VideoClip(
+                id: nextID(prefix: "c", existing: allIDs(timeline)),
+                media: clip.media,
+                sourceIn: Timebase.seconds(sourceCutFrame, fps: fps),
+                sourceOut: clip.sourceOut
+            )
+            var clips = laneClips(located.track, in: timeline)
+            clips[located.index] = left
+            clips.insert(right, at: located.index + 1)
+            writeLane(clips, track: located.track, in: &timeline)
+            return ApplyResult(createdIDs: [left.id, right.id])
+
+        case let .remove(id):
+            if let located = lane(of: id, in: timeline) {
+                var clips = laneClips(located.track, in: timeline)
+                clips.remove(at: located.index)
+                writeLane(clips, track: located.track, in: &timeline)
+                return ApplyResult()
+            }
+            if let index = timeline.overlay.firstIndex(where: { $0.id == id }) {
+                timeline.overlay.remove(at: index)
+                return ApplyResult()
+            }
+            throw SmidioError.clipNotFound(id)
+
+        case let .setPreset(preset):
+            timeline.preset = preset
+            snap(timeline: &timeline)
+            return ApplyResult()
+
+        case let .setLayout(layout):
+            timeline.layout = layout
+            return ApplyResult()
+        }
+    }
+
+    private static func lane(of id: String, in timeline: Timeline) -> (track: Track, index: Int)? {
+        if let index = timeline.video.firstIndex(where: { $0.id == id }) {
+            return (.video, index)
+        }
+        if let index = timeline.split.firstIndex(where: { $0.id == id }) {
+            return (.split, index)
+        }
+        return nil
+    }
+
+    private static func laneClips(_ track: Track, in timeline: Timeline) -> [VideoClip] {
+        track == .split ? timeline.split : timeline.video
+    }
+
+    private static func clip(at located: (track: Track, index: Int), in timeline: Timeline) -> VideoClip {
+        laneClips(located.track, in: timeline)[located.index]
+    }
+
+    private static func write(_ clip: VideoClip, at located: (track: Track, index: Int), in timeline: inout Timeline) {
+        if located.track == .split {
+            timeline.split[located.index] = clip
+        } else {
+            timeline.video[located.index] = clip
+        }
+    }
+
+    private static func writeLane(_ clips: [VideoClip], track: Track, in timeline: inout Timeline) {
+        if track == .split {
+            timeline.split = clips
+        } else {
+            timeline.video = clips
+        }
+    }
+
+    private static func videoClip(
+        media: String,
+        kind: MediaKind,
+        sourceIn: Double?,
+        sourceOut: Double?,
+        duration: Double?,
+        fps: Int,
+        existing: Set<String>
+    ) throws -> VideoClip {
+        let `in` = Timebase.snap(max(0, sourceIn ?? 0), fps: fps)
+        let out: Double
+        let limit: Double?
+        switch kind {
+        case .video(let mediaDuration):
+            limit = usableMediaDuration(mediaDuration, fps: fps)
+            if let sourceOut {
+                out = Timebase.snap(sourceOut, fps: fps)
+            } else if let duration {
+                out = Timebase.snap(`in` + duration, fps: fps)
+            } else if let limit {
+                out = limit
+            } else {
+                out = `in`
+            }
+        case .image:
+            limit = nil
+            if let sourceOut {
+                out = Timebase.snap(sourceOut, fps: fps)
+            } else {
+                out = Timebase.snap(`in` + (duration ?? 5), fps: fps)
+            }
+        }
+        var clip = VideoClip(
+            id: nextID(prefix: "c", existing: existing),
+            media: media,
+            sourceIn: `in`,
+            sourceOut: out
+        )
+        try validateVideoRange(&clip, limit: limit, fps: fps)
+        return clip
+    }
+
+    private static func validateVideoRange(_ clip: inout VideoClip, limit: Double?, fps: Int) throws {
+        if let limit {
+            if clip.sourceOut > limit {
+                clip.sourceOut = limit
+            }
+            if clip.sourceIn > limit {
+                clip.sourceIn = max(0, Timebase.seconds(Timebase.frames(limit, fps: fps) - 1, fps: fps))
+            }
+        }
+        if clip.sourceIn < 0 { clip.sourceIn = 0 }
+        let inFrame = Timebase.frames(clip.sourceIn, fps: fps)
+        var outFrame = Timebase.frames(clip.sourceOut, fps: fps)
+        if outFrame <= inFrame {
+            throw SmidioError.timeOutOfRange
+        }
+        if let limit {
+            let limitFrame = Timebase.frames(limit, fps: fps)
+            if outFrame > limitFrame { outFrame = limitFrame }
+            if outFrame <= inFrame { throw SmidioError.timeOutOfRange }
+        }
+        clip.sourceIn = Timebase.seconds(inFrame, fps: fps)
+        clip.sourceOut = Timebase.seconds(outFrame, fps: fps)
+    }
+
+    /// Largest whole frame count that still fits inside the file.
+    private static func usableMediaDuration(_ seconds: Double, fps: Int) -> Double {
+        let frames = Int((seconds * Double(fps) + 0.0001).rounded(.down))
+        return Timebase.seconds(max(frames, 1), fps: fps)
+    }
+
+    private static func positiveDuration(_ duration: Double, fps: Int) throws -> Double {
+        let snapped = Timebase.snap(duration, fps: fps)
+        guard Timebase.frames(snapped, fps: fps) >= 1 else { throw SmidioError.timeOutOfRange }
+        return snapped
+    }
+
+    private static func snap(timeline: inout Timeline) {
+        let fps = timeline.preset.fps
+        for index in timeline.video.indices {
+            timeline.video[index].sourceIn = Timebase.snap(timeline.video[index].sourceIn, fps: fps)
+            timeline.video[index].sourceOut = Timebase.snap(timeline.video[index].sourceOut, fps: fps)
+        }
+        for index in timeline.split.indices {
+            timeline.split[index].sourceIn = Timebase.snap(timeline.split[index].sourceIn, fps: fps)
+            timeline.split[index].sourceOut = Timebase.snap(timeline.split[index].sourceOut, fps: fps)
+        }
+        for index in timeline.overlay.indices {
+            timeline.overlay[index].start = Timebase.snap(max(0, timeline.overlay[index].start), fps: fps)
+            timeline.overlay[index].duration = Timebase.snap(timeline.overlay[index].duration, fps: fps)
+        }
+    }
+
+    private static func allIDs(_ timeline: Timeline) -> Set<String> {
+        Set(timeline.video.map(\.id) + timeline.split.map(\.id) + timeline.overlay.map(\.id))
+    }
+
+    private static func nextID(prefix: String, existing: Set<String>) -> String {
+        var n = 1
+        while existing.contains("\(prefix)\(n)") {
+            n += 1
+        }
+        return "\(prefix)\(n)"
+    }
+}
