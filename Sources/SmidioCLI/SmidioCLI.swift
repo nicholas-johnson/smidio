@@ -6,6 +6,7 @@ import SmidioSpeech
 extension Preset: ExpressibleByArgument {}
 extension Track: ExpressibleByArgument {}
 extension FrameLayout: ExpressibleByArgument {}
+extension CutScope: ExpressibleByArgument {}
 
 @main
 struct SmidioMain {
@@ -110,7 +111,8 @@ struct ClipsCommand: AsyncParsableCommand {
         commandName: "clips",
         abstract: "List or edit clips.",
         subcommands: [
-            List.self, Add.self, Trim.self, Reorder.self, Shift.self, Place.self, Split.self, Detach.self, Remove.self,
+            List.self, Add.self, Trim.self, Reorder.self, Shift.self, Place.self, Split.self, Detach.self,
+            Sound.self, Cut.self, Remove.self,
         ],
         defaultSubcommand: List.self
     )
@@ -132,13 +134,14 @@ struct ClipsCommand: AsyncParsableCommand {
         static let configuration = CommandConfiguration(abstract: "Add a media file that is already in the project.")
 
         @OptionGroup var options: ProjectOptions
-        @Option(help: "video, split, or overlay. split is the second pane.") var track: Track
+        @Option(help: "video, split, overlay, or audio. audio places a recording or a video file's sound.") var track: Track
         @Option(help: "Path relative to the project, such as media/clip.mp4.") var media: String
         @Option(name: .customLong("in"), help: "Source in point, in seconds.") var sourceIn: Double?
         @Option(name: .customLong("out"), help: "Source out point, in seconds.") var sourceOut: Double?
         @Option(help: "Clip length in seconds when --out is omitted.") var duration: Double?
         @Option(help: "Insert index on a video track. On an overlay, the lane when --lane is omitted.") var index: Int?
         @Option(help: "Overlay lane. 0 sits next to the video. Omit to use a free lane.") var lane: Int?
+        @Option(help: "Timeline start for an audio clip or an overlay, in seconds.") var start: Double?
 
         func run() async throws {
             await runCommand {
@@ -152,7 +155,7 @@ struct ClipsCommand: AsyncParsableCommand {
                         sourceOut: sourceOut,
                         duration: duration,
                         index: placement,
-                        start: nil
+                        start: start
                     ),
                     to: &project
                 )
@@ -272,6 +275,54 @@ struct ClipsCommand: AsyncParsableCommand {
             await runCommand {
                 var project = try ProjectStore.open(at: options.url())
                 let result = try await ProjectStore.apply(.detachAudio(id: id), to: &project)
+                return try JSONResult.success(project: project, createdIDs: result.createdIDs)
+            }
+        }
+    }
+
+    struct Sound: AsyncParsableCommand {
+        static let configuration = CommandConfiguration(
+            abstract: "Mute, set the level, or slip the sound. Slip keeps it on the picture: positive plays it later."
+        )
+
+        @OptionGroup var options: ProjectOptions
+        @Argument var id: String
+        @Option(help: "Level from 0 to 2. 1 is the recorded level.") var gain: Double?
+        @Option(help: "Seconds to slip attached sound. Positive plays it later.") var slip: Double?
+        @Flag(help: "Silence this clip.") var mute = false
+        @Flag(help: "Play this clip again.") var unmute = false
+
+        func run() async throws {
+            await runCommand {
+                if mute, unmute {
+                    throw SmidioError.io("Pass mute or unmute.")
+                }
+                let muted: Bool? = mute ? true : (unmute ? false : nil)
+                var project = try ProjectStore.open(at: options.url())
+                let result = try await ProjectStore.apply(
+                    .setSound(id: id, muted: muted, gain: gain, slip: slip),
+                    to: &project
+                )
+                return try JSONResult.success(project: project, createdIDs: result.createdIDs)
+            }
+        }
+    }
+
+    struct Cut: AsyncParsableCommand {
+        static let configuration = CommandConfiguration(
+            abstract: "Remove a timeline range from the picture, the sound, or both."
+        )
+
+        @OptionGroup var options: ProjectOptions
+        @Option(name: .long, help: "Range start, in seconds.") var from: Double
+        @Option(name: .long, help: "Range end, in seconds.") var to: Double
+        @Option(help: "both, picture, or sound. both closes the gap. picture leaves the sound. sound leaves the picture.")
+        var scope: CutScope = .both
+
+        func run() async throws {
+            await runCommand {
+                var project = try ProjectStore.open(at: options.url())
+                let result = try await ProjectStore.apply(.cut(from: from, to: to, scope: scope), to: &project)
                 return try JSONResult.success(project: project, createdIDs: result.createdIDs)
             }
         }
@@ -444,10 +495,10 @@ struct TranscriptCommand: AsyncParsableCommand {
     @Option(help: "base, small, tiny, or an openai_whisper name. Defaults to base.")
     var model: String?
 
-    @Option(help: "Language code, such as en. Whisper detects the language when this is omitted. Native uses the Mac language.")
+    @Option(help: "Language code, such as en. Native uses the Mac language when this is omitted. Whisper detects the language.")
     var language: String?
 
-    @Option(help: "whisper or native. whisper downloads an on-device model. native uses Apple Speech and asks for Speech Recognition permission the first time.")
+    @Option(help: "native or whisper. native is the default and uses Apple Speech. whisper downloads an on-device model.")
     var engine: String?
 
     func run() async throws {

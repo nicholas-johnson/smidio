@@ -4,6 +4,14 @@ import Foundation
 import SmidioCore
 
 /// The open project, the player, and the selection. Clip edits go through `ProjectStore` and register undo. The project folder is watched, so a command's save reloads the preview.
+struct SoundSelection: Equatable {
+    var id: String
+    var muted: Bool
+    var gain: Double
+    /// Nil on a detached or imported audio clip. Move that clip instead of slipping it.
+    var slip: Double?
+}
+
 @MainActor
 @Observable
 final class EditorModel {
@@ -96,6 +104,16 @@ final class EditorModel {
                 let lane: Track = destinationTrack == .split && current.timeline.layout == .split ? .split : .video
                 let edit: Edit
                 switch kind {
+                case .audio:
+                    edit = .add(
+                        track: .audio,
+                        media: media,
+                        sourceIn: nil,
+                        sourceOut: nil,
+                        duration: nil,
+                        index: nil,
+                        start: currentTime
+                    )
                 case .video:
                     edit = .add(
                         track: lane,
@@ -222,6 +240,22 @@ final class EditorModel {
     func detachSelectedAudio() async {
         guard let id = selectedID else { return }
         await perform(.detachAudio(id: id), name: "Detach Audio")
+    }
+
+    var soundSelection: SoundSelection? {
+        guard let id = selectedClipID, let timeline = project?.timeline else { return nil }
+        if let clip = timeline.video.first(where: { $0.id == id }) ?? timeline.split.first(where: { $0.id == id }) {
+            guard clip.attached, !MediaPaths.isImageExtension(URL(fileURLWithPath: clip.media)) else { return nil }
+            return SoundSelection(id: clip.id, muted: clip.sound.muted, gain: clip.sound.gain, slip: clip.sound.slip)
+        }
+        if let clip = timeline.audio.first(where: { $0.id == id }) {
+            return SoundSelection(id: clip.id, muted: clip.sound.muted, gain: clip.sound.gain, slip: nil)
+        }
+        return nil
+    }
+
+    func setSound(id: String, muted: Bool? = nil, gain: Double? = nil, slip: Double? = nil) async {
+        await perform(.setSound(id: id, muted: muted, gain: gain, slip: slip), name: "Sound")
     }
 
     private var selectedPictureClip: VideoClip? {
@@ -388,6 +422,7 @@ final class EditorModel {
             if token != buildToken { return }
             let item = AVPlayerItem(asset: build.composition)
             item.videoComposition = build.videoComposition
+            item.audioMix = build.audioMix
             stills = build.stills
             player.replaceCurrentItem(with: item)
             let target = min(max(0, time), build.duration)

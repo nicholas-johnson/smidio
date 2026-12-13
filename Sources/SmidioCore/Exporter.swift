@@ -37,6 +37,7 @@ public enum Exporter {
             throw SmidioError.exportFailed("Could not start an export session.")
         }
         session.videoComposition = build.videoComposition
+        session.audioMix = build.audioMix
         session.shouldOptimizeForNetworkUse = true
         let bits = Double(preset.videoBitsPerSecond + preset.audioBitsPerSecond)
         let bytes = Int64((build.duration * bits / 8.0 * 1.35).rounded(.up))

@@ -1,16 +1,16 @@
 import Foundation
 
-/// Which speech engine transcribes a project. Whisper is the default.
+/// Which speech engine transcribes a project. Apple Speech is the default.
 public enum TranscriptEngine: String, Equatable, Sendable {
     case whisper
     case native
 
-    /// `whisper` is the default. `native`, `apple`, and `speech` select Apple Speech.
+    /// Empty selects Apple Speech. `whisper` selects the Whisper model.
     public static func parse(_ raw: String?) throws -> TranscriptEngine {
         let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
-        if trimmed.isEmpty || trimmed == "whisper" || trimmed == "whisperkit" { return .whisper }
-        if trimmed == "native" || trimmed == "apple" || trimmed == "speech" { return .native }
-        throw SmidioError.io("engine must be whisper or native.")
+        if trimmed.isEmpty || trimmed == "native" || trimmed == "apple" || trimmed == "speech" { return .native }
+        if trimmed == "whisper" || trimmed == "whisperkit" { return .whisper }
+        throw SmidioError.io("engine must be native or whisper.")
     }
 }
 

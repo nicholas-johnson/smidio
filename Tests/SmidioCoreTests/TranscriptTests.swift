@@ -257,10 +257,10 @@ final class TranscriptTests: XCTestCase {
         }
     }
 
-    func testEngineDefaultsToWhisper() throws {
-        XCTAssertEqual(try TranscriptEngine.parse(nil), .whisper)
-        XCTAssertEqual(try TranscriptEngine.parse(" whisper "), .whisper)
-        XCTAssertEqual(try TranscriptEngine.parse("native"), .native)
+    func testEngineDefaultsToNative() throws {
+        XCTAssertEqual(try TranscriptEngine.parse(nil), .native)
+        XCTAssertEqual(try TranscriptEngine.parse(" native "), .native)
+        XCTAssertEqual(try TranscriptEngine.parse("whisper"), .whisper)
         XCTAssertEqual(try TranscriptEngine.parse("apple"), .native)
         XCTAssertThrowsError(try TranscriptEngine.parse("cloud"))
     }

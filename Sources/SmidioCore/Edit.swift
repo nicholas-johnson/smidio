@@ -3,7 +3,15 @@ import Foundation
 /// What a project-relative path points at. `duration` is the file length in seconds.
 public enum MediaKind: Equatable, Sendable {
     case video(duration: Double, hasAudio: Bool)
+    case audio(duration: Double)
     case image(width: Int, height: Int)
+}
+
+/// What a range cut removes. `both` closes the gap in the picture and the sound. `picture` removes the picture and leaves the sound where it was. `sound` silences that range and leaves the picture.
+public enum CutScope: String, Codable, Sendable, Equatable {
+    case both
+    case picture
+    case sound
 }
 
 /// Resolves a `media/...` path to a video file or an image. `DiskMediaCatalog` reads the project folder.
@@ -39,8 +47,12 @@ public enum Edit: Sendable {
     case split(id: String, at: Double)
     /// Remove a clip from any lane. A picture lane closes the gap.
     case remove(id: String)
-    /// Copy a picture clip's source range onto a new audio clip and silence the picture.
+    /// Copy a picture clip's source range onto a new audio clip and silence the picture. A slip is baked into where the new clip starts.
     case detachAudio(id: String)
+    /// Mute, level, or slip the sound of a picture clip that still has its audio, or mute and level a clip on the audio lane.
+    case setSound(id: String, muted: Bool?, gain: Double?, slip: Double?)
+    /// Remove a timeline range. Times are seconds. `both` ripples the picture and the sound. `picture` ripples the picture and leaves the sound in place. `sound` silences that stretch and leaves the picture.
+    case cut(from: Double, to: Double, scope: CutScope)
     /// Store a preset and snap every stored time onto its frame grid.
     case setPreset(Preset)
     /// Show one frame, or the video and split panes together. Split clips stay in the file either way.
@@ -58,7 +70,7 @@ public struct ApplyResult: Equatable, Sendable {
     }
 }
 
-/// Applies an `Edit` to a timeline. The caller saves. Adding to `split` turns split screen on. Audio clips are created only by `detachAudio`.
+/// Applies an `Edit` to a timeline. The caller saves. Adding to `split` turns split screen on. Audio clips come from `detachAudio`, `cut` when the picture is removed and the sound stays, or `add` on the audio track.
 public enum TimelineEditor {
     public static func apply(
         _ edit: Edit,
@@ -91,8 +103,22 @@ public enum TimelineEditor {
                 }
                 return ApplyResult(createdIDs: [clip.id])
             case .audio:
-                throw SmidioError.io("Detach a video clip to put sound on the audio lane.")
+                let clip = try audioClip(
+                    media: relative,
+                    kind: kind,
+                    sourceIn: sourceIn,
+                    sourceOut: sourceOut,
+                    duration: duration,
+                    start: start,
+                    fps: fps,
+                    existing: allIDs(timeline)
+                )
+                timeline.audio.append(clip)
+                return ApplyResult(createdIDs: [clip.id])
             case .overlay:
+                if case .audio = kind {
+                    throw SmidioError.io("\(relative) is sound. Add it on the audio track.")
+                }
                 guard case .image(let width, let height) = kind else {
                     throw SmidioError.imagesOnlyOnOverlay(relative)
                 }
@@ -130,12 +156,7 @@ public enum TimelineEditor {
                 let existing = clip(at: located, in: timeline)
                 let kind = try await media.kind(of: existing.media)
                 var clip = existing
-                let limit: Double?
-                if case .video(let mediaDuration, _) = kind {
-                    limit = usableMediaDuration(mediaDuration, fps: fps)
-                } else {
-                    limit = nil
-                }
+                let limit = mediaLimit(kind, fps: fps)
                 if let sourceIn {
                     clip.sourceIn = Timebase.snap(sourceIn, fps: fps)
                 }
@@ -151,12 +172,7 @@ public enum TimelineEditor {
             if let index = timeline.audio.firstIndex(where: { $0.id == id }) {
                 var clip = timeline.audio[index]
                 let kind = try await media.kind(of: clip.media)
-                let limit: Double?
-                if case .video(let mediaDuration, _) = kind {
-                    limit = usableMediaDuration(mediaDuration, fps: fps)
-                } else {
-                    limit = nil
-                }
+                let limit = mediaLimit(kind, fps: fps)
                 let oldIn = clip.sourceIn
                 if let sourceIn {
                     clip.sourceIn = Timebase.snap(sourceIn, fps: fps)
@@ -191,12 +207,7 @@ public enum TimelineEditor {
                     var clip = timeline.audio[index]
                     clip.sourceOut = Timebase.snap(clip.sourceIn + length, fps: fps)
                     let kind = try await media.kind(of: clip.media)
-                    let limit: Double?
-                    if case .video(let mediaDuration, _) = kind {
-                        limit = usableMediaDuration(mediaDuration, fps: fps)
-                    } else {
-                        limit = nil
-                    }
+                    let limit = mediaLimit(kind, fps: fps)
                     var probe = VideoClip(id: clip.id, media: clip.media, sourceIn: clip.sourceIn, sourceOut: clip.sourceOut)
                     try validateVideoRange(&probe, limit: limit, fps: fps)
                     clip.sourceOut = probe.sourceOut
@@ -270,14 +281,16 @@ public enum TimelineEditor {
                 media: clip.media,
                 sourceIn: clip.sourceIn,
                 sourceOut: Timebase.seconds(sourceCutFrame, fps: fps),
-                attached: clip.attached
+                attached: clip.attached,
+                sound: clip.sound
             )
             let right = VideoClip(
                 id: nextID(prefix: "c", existing: allIDs(timeline)),
                 media: clip.media,
                 sourceIn: Timebase.seconds(sourceCutFrame, fps: fps),
                 sourceOut: clip.sourceOut,
-                attached: clip.attached
+                attached: clip.attached,
+                sound: clip.sound
             )
             var clips = laneClips(located.track, in: timeline)
             clips[located.index] = left
@@ -326,33 +339,65 @@ public enum TimelineEditor {
             return ApplyResult()
 
         case let .detachAudio(id):
+            var ids = allIDs(timeline)
+            let created = try await detach(id, timeline: &timeline, media: media, ids: &ids)
+            return ApplyResult(createdIDs: [created])
+
+        case let .setSound(id, muted, gain, slip):
+            guard muted != nil || gain != nil || slip != nil else {
+                throw SmidioError.io("Set muted, gain, or slip.")
+            }
+            if var clip = foundAudio(id, in: timeline) {
+                if slip != nil {
+                    throw SmidioError.io("Clip \(id) is on the audio lane. Move it to shift the sound.")
+                }
+                if let muted { clip.sound.muted = muted }
+                if let gain { clip.sound.gain = clampGain(gain) }
+                writeAudio(clip, in: &timeline)
+                return ApplyResult()
+            }
             guard let located = lane(of: id, in: timeline) else {
-                if timeline.overlay.contains(where: { $0.id == id }) || timeline.audio.contains(where: { $0.id == id }) {
-                    throw SmidioError.notVideoTrackClip(id)
+                if timeline.overlay.contains(where: { $0.id == id }) {
+                    throw SmidioError.io("Clip \(id) is an image and has no sound.")
                 }
                 throw SmidioError.clipNotFound(id)
             }
             var clip = clip(at: located, in: timeline)
-            guard clip.attached else { throw SmidioError.audioAlreadyDetached(id) }
-            let kind = try await media.kind(of: clip.media)
-            switch kind {
-            case .image:
+            if MediaPaths.isImageExtension(URL(fileURLWithPath: clip.media)) {
                 throw SmidioError.noAudio(id)
-            case .video(_, let hasAudio):
-                guard hasAudio else { throw SmidioError.noAudio(id) }
             }
-            guard let span = timeline.span(id: id) else { throw SmidioError.clipNotFound(id) }
-            let sound = AudioClip(
-                id: nextID(prefix: "a", existing: allIDs(timeline)),
-                media: clip.media,
-                sourceIn: clip.sourceIn,
-                sourceOut: clip.sourceOut,
-                start: span.start
-            )
-            clip.attached = false
+            guard clip.attached else { throw SmidioError.audioAlreadyDetached(id) }
+            if let muted { clip.sound.muted = muted }
+            if let gain { clip.sound.gain = clampGain(gain) }
+            if let slip { clip.sound.slip = clampSlip(slip, clip: clip, fps: fps) }
             write(clip, at: located, in: &timeline)
-            timeline.audio.append(sound)
-            return ApplyResult(createdIDs: [sound.id])
+            return ApplyResult()
+
+        case let .cut(from, to, scope):
+            let cutStart = Timebase.frames(from, fps: fps)
+            let cutEnd = Timebase.frames(to, fps: fps)
+            guard cutEnd > cutStart else { throw SmidioError.timeOutOfRange }
+            var ids = allIDs(timeline)
+            var created: [String] = []
+            var changed = false
+            if scope == .picture {
+                let held = soundToHold(from: cutStart, timeline: timeline, fps: fps)
+                for id in held {
+                    created.append(try await detach(id, timeline: &timeline, media: media, ids: &ids))
+                }
+                changed = !held.isEmpty
+            }
+            if scope == .both || scope == .picture {
+                changed = cutPicture(from: cutStart, to: cutEnd, dropInside: true, timeline: &timeline, fps: fps, ids: &ids, created: &created) || changed
+            }
+            if scope == .sound {
+                changed = cutPicture(from: cutStart, to: cutEnd, dropInside: false, timeline: &timeline, fps: fps, ids: &ids, created: &created) || changed
+            }
+            if scope == .both || scope == .sound {
+                changed = cutAudio(from: cutStart, to: cutEnd, ripple: scope == .both, timeline: &timeline, fps: fps, ids: &ids, created: &created) || changed
+            }
+            guard changed else { throw SmidioError.io("Nothing plays in that range.") }
+            return ApplyResult(createdIDs: created)
 
         case let .setPreset(preset):
             timeline.preset = preset
@@ -457,6 +502,8 @@ public enum TimelineEditor {
         let out: Double
         let limit: Double?
         switch kind {
+        case .audio:
+            throw SmidioError.io("\(media) is sound. Add it on the audio track.")
         case .video(let mediaDuration, _):
             limit = usableMediaDuration(mediaDuration, fps: fps)
             if let sourceOut {
@@ -527,10 +574,12 @@ public enum TimelineEditor {
         for index in timeline.video.indices {
             timeline.video[index].sourceIn = Timebase.snap(timeline.video[index].sourceIn, fps: fps)
             timeline.video[index].sourceOut = Timebase.snap(timeline.video[index].sourceOut, fps: fps)
+            timeline.video[index].sound.slip = Timebase.snap(timeline.video[index].sound.slip, fps: fps)
         }
         for index in timeline.split.indices {
             timeline.split[index].sourceIn = Timebase.snap(timeline.split[index].sourceIn, fps: fps)
             timeline.split[index].sourceOut = Timebase.snap(timeline.split[index].sourceOut, fps: fps)
+            timeline.split[index].sound.slip = Timebase.snap(timeline.split[index].sound.slip, fps: fps)
         }
         for index in timeline.overlay.indices {
             timeline.overlay[index].start = Timebase.snap(max(0, timeline.overlay[index].start), fps: fps)
@@ -543,6 +592,365 @@ public enum TimelineEditor {
         }
         timeline.splitStart = Timebase.snap(max(0, timeline.splitStart), fps: fps)
         timeline.splitTransition = Timebase.snap(max(0, timeline.splitTransition), fps: fps)
+    }
+
+    private static func mediaLimit(_ kind: MediaKind, fps: Int) -> Double? {
+        switch kind {
+        case .video(let duration, _), .audio(let duration):
+            return usableMediaDuration(duration, fps: fps)
+        case .image:
+            return nil
+        }
+    }
+
+    private static func audioClip(
+        media: String,
+        kind: MediaKind,
+        sourceIn: Double?,
+        sourceOut: Double?,
+        duration: Double?,
+        start: Double?,
+        fps: Int,
+        existing: Set<String>
+    ) throws -> AudioClip {
+        let limit: Double
+        switch kind {
+        case .audio(let seconds):
+            limit = usableMediaDuration(seconds, fps: fps)
+        case .video(let seconds, let hasAudio):
+            guard hasAudio else { throw SmidioError.io("\(media) has no audio.") }
+            limit = usableMediaDuration(seconds, fps: fps)
+        case .image:
+            throw SmidioError.io("\(media) has no audio.")
+        }
+        let inn = Timebase.snap(max(0, sourceIn ?? 0), fps: fps)
+        let out: Double
+        if let sourceOut {
+            out = Timebase.snap(sourceOut, fps: fps)
+        } else if let duration {
+            out = Timebase.snap(inn + duration, fps: fps)
+        } else {
+            out = limit
+        }
+        var probe = VideoClip(id: "probe", media: media, sourceIn: inn, sourceOut: out)
+        try validateVideoRange(&probe, limit: limit, fps: fps)
+        return AudioClip(
+            id: nextID(prefix: "a", existing: existing),
+            media: media,
+            sourceIn: probe.sourceIn,
+            sourceOut: probe.sourceOut,
+            start: Timebase.snap(max(0, start ?? 0), fps: fps)
+        )
+    }
+
+    private static func detach(
+        _ id: String,
+        timeline: inout Timeline,
+        media: any MediaCatalog,
+        ids: inout Set<String>
+    ) async throws -> String {
+        guard let located = lane(of: id, in: timeline) else {
+            if timeline.overlay.contains(where: { $0.id == id }) || timeline.audio.contains(where: { $0.id == id }) {
+                throw SmidioError.notVideoTrackClip(id)
+            }
+            throw SmidioError.clipNotFound(id)
+        }
+        var clip = clip(at: located, in: timeline)
+        guard clip.attached else { throw SmidioError.audioAlreadyDetached(id) }
+        let kind = try await media.kind(of: clip.media)
+        switch kind {
+        case .image, .audio:
+            throw SmidioError.noAudio(id)
+        case .video(_, let hasAudio):
+            guard hasAudio else { throw SmidioError.noAudio(id) }
+        }
+        guard let span = timeline.span(id: id) else { throw SmidioError.clipNotFound(id) }
+        let fps = timeline.preset.fps
+        let baked = bakedSound(clip: clip, spanStart: span.start, fps: fps)
+        let audioID = nextID(prefix: "a", existing: ids)
+        ids.insert(audioID)
+        timeline.audio.append(
+            AudioClip(
+                id: audioID,
+                media: clip.media,
+                sourceIn: baked.sourceIn,
+                sourceOut: baked.sourceOut,
+                start: baked.start,
+                sound: ClipSound(muted: clip.sound.muted, gain: clip.sound.gain, slip: 0)
+            )
+        )
+        clip.attached = false
+        clip.sound = .unity
+        write(clip, at: located, in: &timeline)
+        return audioID
+    }
+
+    /// Where the attached sound actually plays, so detaching does not move it.
+    private static func bakedSound(
+        clip: VideoClip,
+        spanStart: Double,
+        fps: Int
+    ) -> (start: Double, sourceIn: Double, sourceOut: Double) {
+        let inFrame = Timebase.frames(clip.sourceIn, fps: fps)
+        let length = max(1, Timebase.frames(clip.sourceOut, fps: fps) - inFrame)
+        let limit = max(0, length - 1)
+        var slip = Timebase.frames(clip.sound.slip, fps: fps)
+        if slip > limit { slip = limit }
+        if slip < -limit { slip = -limit }
+        let origin = Timebase.frames(spanStart, fps: fps)
+        if slip >= 0 {
+            return (
+                Timebase.seconds(origin + slip, fps: fps),
+                Timebase.seconds(inFrame, fps: fps),
+                Timebase.seconds(inFrame + length - slip, fps: fps)
+            )
+        }
+        return (
+            Timebase.seconds(origin, fps: fps),
+            Timebase.seconds(inFrame - slip, fps: fps),
+            Timebase.seconds(inFrame + length, fps: fps)
+        )
+    }
+
+    private static func foundAudio(_ id: String, in timeline: Timeline) -> AudioClip? {
+        timeline.audio.first { $0.id == id }
+    }
+
+    private static func writeAudio(_ clip: AudioClip, in timeline: inout Timeline) {
+        guard let index = timeline.audio.firstIndex(where: { $0.id == clip.id }) else { return }
+        timeline.audio[index] = clip
+    }
+
+    private static func clampGain(_ gain: Double) -> Double {
+        guard gain.isFinite else { return 1 }
+        return min(2, max(0, gain))
+    }
+
+    private static func clampSlip(_ slip: Double, clip: VideoClip, fps: Int) -> Double {
+        let length = Timebase.frames(clip.sourceOut, fps: fps) - Timebase.frames(clip.sourceIn, fps: fps)
+        let limit = max(0, length - 1)
+        var frames = Timebase.frames(slip, fps: fps)
+        if frames > limit { frames = limit }
+        if frames < -limit { frames = -limit }
+        return Timebase.seconds(frames, fps: fps)
+    }
+
+    private static func pictureTracks(_ timeline: Timeline) -> [Track] {
+        timeline.layout == .split ? [.video, .split] : [.video]
+    }
+
+    /// Attached clips whose sound would move if the picture after `cutStart` rippled.
+    private static func soundToHold(from cutStart: Int, timeline: Timeline, fps: Int) -> [String] {
+        var held: [String] = []
+        for track in pictureTracks(timeline) {
+            let clips = track == .split ? timeline.split : timeline.video
+            let origin = track == .split ? max(0, Timebase.frames(timeline.splitStart, fps: fps)) : 0
+            var frame = origin
+            for clip in clips {
+                let length = max(0, Timebase.frames(clip.sourceOut, fps: fps) - Timebase.frames(clip.sourceIn, fps: fps))
+                let end = frame + length
+                frame = end
+                guard end > cutStart, clip.attached else { continue }
+                guard !MediaPaths.isImageExtension(URL(fileURLWithPath: clip.media)) else { continue }
+                held.append(clip.id)
+            }
+        }
+        return held
+    }
+
+    private static func cutPicture(
+        from cutStart: Int,
+        to cutEnd: Int,
+        dropInside: Bool,
+        timeline: inout Timeline,
+        fps: Int,
+        ids: inout Set<String>,
+        created: inout [String]
+    ) -> Bool {
+        var changed = false
+        for track in pictureTracks(timeline) {
+            let origin = track == .split ? max(0, Timebase.frames(timeline.splitStart, fps: fps)) : 0
+            let clips = track == .split ? timeline.split : timeline.video
+            let rewritten = rewritePicture(
+                clips,
+                laneStart: origin,
+                cutStart: cutStart,
+                cutEnd: cutEnd,
+                dropInside: dropInside,
+                fps: fps,
+                ids: &ids,
+                created: &created
+            )
+            if rewritten.changed {
+                changed = true
+                writeLane(rewritten.clips, track: track, in: &timeline)
+            }
+        }
+        return changed
+    }
+
+    private static func rewritePicture(
+        _ clips: [VideoClip],
+        laneStart: Int,
+        cutStart: Int,
+        cutEnd: Int,
+        dropInside: Bool,
+        fps: Int,
+        ids: inout Set<String>,
+        created: inout [String]
+    ) -> (clips: [VideoClip], changed: Bool) {
+        var frame = laneStart
+        var result: [VideoClip] = []
+        var changed = false
+        for clip in clips {
+            let inFrame = Timebase.frames(clip.sourceIn, fps: fps)
+            let length = max(0, Timebase.frames(clip.sourceOut, fps: fps) - inFrame)
+            let clipStart = frame
+            let clipEnd = frame + length
+            frame = clipEnd
+            guard length > 0 else { continue }
+            if clipEnd <= cutStart || clipStart >= cutEnd {
+                result.append(clip)
+                continue
+            }
+            let leftLen = max(0, cutStart - clipStart)
+            let rightLen = max(0, clipEnd - cutEnd)
+            let midLen = length - leftLen - rightLen
+            if leftLen == 0, rightLen == 0 {
+                if dropInside {
+                    changed = true
+                    continue
+                }
+                if clip.sound.muted {
+                    result.append(clip)
+                } else {
+                    var muted = clip
+                    muted.sound.muted = true
+                    result.append(muted)
+                    changed = true
+                }
+                continue
+            }
+            changed = true
+            var keptOriginal = false
+            func takeID() -> String {
+                if !keptOriginal {
+                    keptOriginal = true
+                    return clip.id
+                }
+                let id = nextID(prefix: "c", existing: ids)
+                ids.insert(id)
+                created.append(id)
+                return id
+            }
+            func piece(sourceIn: Int, sourceLength: Int, muted: Bool) -> VideoClip {
+                var next = clip
+                next.id = takeID()
+                next.sourceIn = Timebase.seconds(sourceIn, fps: fps)
+                next.sourceOut = Timebase.seconds(sourceIn + sourceLength, fps: fps)
+                if muted { next.sound.muted = true }
+                return next
+            }
+            if leftLen > 0 {
+                result.append(piece(sourceIn: inFrame, sourceLength: leftLen, muted: false))
+            }
+            if midLen > 0, !dropInside {
+                result.append(piece(sourceIn: inFrame + leftLen, sourceLength: midLen, muted: true))
+            }
+            if rightLen > 0 {
+                result.append(piece(sourceIn: inFrame + leftLen + midLen, sourceLength: rightLen, muted: false))
+            }
+        }
+        return (result, changed)
+    }
+
+    private static func cutAudio(
+        from cutStart: Int,
+        to cutEnd: Int,
+        ripple: Bool,
+        timeline: inout Timeline,
+        fps: Int,
+        ids: inout Set<String>,
+        created: inout [String]
+    ) -> Bool {
+        let rewritten = rewriteAudio(
+            timeline.audio,
+            cutStart: cutStart,
+            cutEnd: cutEnd,
+            ripple: ripple,
+            fps: fps,
+            ids: &ids,
+            created: &created
+        )
+        if rewritten.changed {
+            timeline.audio = rewritten.clips
+        }
+        return rewritten.changed
+    }
+
+    private static func rewriteAudio(
+        _ clips: [AudioClip],
+        cutStart: Int,
+        cutEnd: Int,
+        ripple: Bool,
+        fps: Int,
+        ids: inout Set<String>,
+        created: inout [String]
+    ) -> (clips: [AudioClip], changed: Bool) {
+        let ordered = clips.sorted { lhs, rhs in
+            let left = Timebase.frames(lhs.start, fps: fps)
+            let right = Timebase.frames(rhs.start, fps: fps)
+            if left != right { return left < right }
+            return lhs.id < rhs.id
+        }
+        var result: [AudioClip] = []
+        var changed = false
+        let delta = cutEnd - cutStart
+        for clip in ordered {
+            let start = Timebase.frames(clip.start, fps: fps)
+            let inFrame = Timebase.frames(clip.sourceIn, fps: fps)
+            let outFrame = Timebase.frames(clip.sourceOut, fps: fps)
+            let length = max(0, outFrame - inFrame)
+            let end = start + length
+            guard length > 0 else { continue }
+            if end <= cutStart || start >= cutEnd {
+                var kept = clip
+                if ripple, start >= cutEnd {
+                    kept.start = Timebase.seconds(max(0, start - delta), fps: fps)
+                    if kept.start != clip.start { changed = true }
+                }
+                result.append(kept)
+                continue
+            }
+            changed = true
+            let leftLen = max(0, cutStart - start)
+            let rightLen = max(0, end - cutEnd)
+            var keptOriginal = false
+            func takeID() -> String {
+                if !keptOriginal {
+                    keptOriginal = true
+                    return clip.id
+                }
+                let id = nextID(prefix: "a", existing: ids)
+                ids.insert(id)
+                created.append(id)
+                return id
+            }
+            if leftLen > 0 {
+                var left = clip
+                left.id = takeID()
+                left.sourceOut = Timebase.seconds(inFrame + leftLen, fps: fps)
+                result.append(left)
+            }
+            if rightLen > 0 {
+                var right = clip
+                right.id = takeID()
+                right.sourceIn = Timebase.seconds(outFrame - rightLen, fps: fps)
+                right.start = Timebase.seconds(ripple ? cutStart : cutEnd, fps: fps)
+                result.append(right)
+            }
+        }
+        return (result, changed)
     }
 
     private static func allIDs(_ timeline: Timeline) -> Set<String> {

@@ -1,11 +1,30 @@
 import Foundation
 
-/// Where a clip lives. `video` and `split` are ordered picture lanes. `overlay` is an image with its own start. `audio` is sound pulled off a picture clip.
+/// Where a clip lives. `video` and `split` are ordered picture lanes. `overlay` is an image with its own start. `audio` is sound, detached from a picture or imported on its own.
 public enum Track: String, Codable, Sendable, Equatable {
     case video
     case split
     case overlay
     case audio
+}
+
+/// How a clip's sound plays. `slip` is seconds: positive plays the sound later, negative plays it sooner. The picture does not move. `gain` of 1 is the recorded level.
+public struct ClipSound: Codable, Equatable, Sendable {
+    public var muted: Bool
+    public var gain: Double
+    public var slip: Double
+
+    public static let unity = ClipSound(muted: false, gain: 1, slip: 0)
+
+    public init(muted: Bool = false, gain: Double = 1, slip: Double = 0) {
+        self.muted = muted
+        self.gain = gain
+        self.slip = slip
+    }
+
+    public var isDefault: Bool {
+        !muted && abs(gain - 1) < 0.000_001 && abs(slip) < 0.000_001
+    }
 }
 
 /// A clip on the video or split lane. `sourceIn` and `sourceOut` are seconds in the media file. The clip's timeline start is the sum of the clips before it.
@@ -17,13 +36,23 @@ public struct VideoClip: Codable, Equatable, Identifiable, Sendable {
     public var sourceOut: Double
     /// When false, the clip's sound has been pulled onto the audio lane.
     public var attached: Bool
+    /// Heard while `attached` is true. Slip keeps the sound on this clip.
+    public var sound: ClipSound
 
-    public init(id: String, media: String, sourceIn: Double, sourceOut: Double, attached: Bool = true) {
+    public init(
+        id: String,
+        media: String,
+        sourceIn: Double,
+        sourceOut: Double,
+        attached: Bool = true,
+        sound: ClipSound = .unity
+    ) {
         self.id = id
         self.media = media
         self.sourceIn = sourceIn
         self.sourceOut = sourceOut
         self.attached = attached
+        self.sound = sound
     }
 
     enum CodingKeys: String, CodingKey {
@@ -32,6 +61,7 @@ public struct VideoClip: Codable, Equatable, Identifiable, Sendable {
         case sourceIn = "in"
         case sourceOut = "out"
         case attached
+        case sound
     }
 
     public init(from decoder: Decoder) throws {
@@ -41,6 +71,7 @@ public struct VideoClip: Codable, Equatable, Identifiable, Sendable {
         sourceIn = try container.decode(Double.self, forKey: .sourceIn)
         sourceOut = try container.decode(Double.self, forKey: .sourceOut)
         attached = try container.decodeIfPresent(Bool.self, forKey: .attached) ?? true
+        sound = try container.decodeIfPresent(ClipSound.self, forKey: .sound) ?? .unity
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -52,23 +83,35 @@ public struct VideoClip: Codable, Equatable, Identifiable, Sendable {
         if !attached {
             try container.encode(false, forKey: .attached)
         }
+        if !sound.isDefault {
+            try container.encode(sound, forKey: .sound)
+        }
     }
 }
 
-/// Sound detached from a picture clip. `start` is the timeline time where it begins. `sourceIn` and `sourceOut` are seconds in the media file.
+/// Sound on the audio lane, detached from a picture or imported from a recording. `start` is the timeline time where it begins. `sourceIn` and `sourceOut` are seconds in the media file. Slip is not used: move `start` instead.
 public struct AudioClip: Codable, Equatable, Identifiable, Sendable {
     public var id: String
     public var media: String
     public var sourceIn: Double
     public var sourceOut: Double
     public var start: Double
+    public var sound: ClipSound
 
-    public init(id: String, media: String, sourceIn: Double, sourceOut: Double, start: Double) {
+    public init(
+        id: String,
+        media: String,
+        sourceIn: Double,
+        sourceOut: Double,
+        start: Double,
+        sound: ClipSound = .unity
+    ) {
         self.id = id
         self.media = media
         self.sourceIn = sourceIn
         self.sourceOut = sourceOut
         self.start = start
+        self.sound = sound
     }
 
     enum CodingKeys: String, CodingKey {
@@ -77,6 +120,29 @@ public struct AudioClip: Codable, Equatable, Identifiable, Sendable {
         case start
         case sourceIn = "in"
         case sourceOut = "out"
+        case sound
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        media = try container.decode(String.self, forKey: .media)
+        sourceIn = try container.decode(Double.self, forKey: .sourceIn)
+        sourceOut = try container.decode(Double.self, forKey: .sourceOut)
+        start = try container.decode(Double.self, forKey: .start)
+        sound = try container.decodeIfPresent(ClipSound.self, forKey: .sound) ?? .unity
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(id, forKey: .id)
+        try container.encode(media, forKey: .media)
+        try container.encode(sourceIn, forKey: .sourceIn)
+        try container.encode(sourceOut, forKey: .sourceOut)
+        try container.encode(start, forKey: .start)
+        if !sound.isDefault {
+            try container.encode(sound, forKey: .sound)
+        }
     }
 }
 

@@ -80,8 +80,11 @@ enum VideoProbe {
         let seconds = duration.seconds
         guard seconds.isFinite, seconds > 0 else { throw SmidioError.unsupportedMedia(label) }
         let tracks = try await asset.loadTracks(withMediaType: .video)
-        guard !tracks.isEmpty else { throw SmidioError.unsupportedMedia(label) }
         let audio = try await asset.loadTracks(withMediaType: .audio)
+        if tracks.isEmpty {
+            guard !audio.isEmpty else { throw SmidioError.unsupportedMedia(label) }
+            return .audio(duration: seconds)
+        }
         return .video(duration: seconds, hasAudio: !audio.isEmpty)
     }
 }

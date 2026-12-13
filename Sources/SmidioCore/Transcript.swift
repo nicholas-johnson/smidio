@@ -226,7 +226,7 @@ public enum Transcripts {
     public static func assemble(
         timeline: Timeline,
         parts: [(target: TranscriptTarget, segments: [SpokenSegment])],
-        engine: TranscriptEngine = .whisper
+        engine: TranscriptEngine = .native
     ) -> Transcript {
         let fps = timeline.preset.fps
         var words: [TranscriptWord] = []

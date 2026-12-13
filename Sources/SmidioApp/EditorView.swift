@@ -228,6 +228,9 @@ struct EditorView: View {
             }
             PreviewPane(model: model)
             transport
+            if let sound = model.soundSelection {
+                SoundBar(model: model, selection: sound)
+            }
             TimelineView(model: model)
                 .frame(height: timelineHeight)
         }
@@ -414,10 +417,88 @@ struct EditorView: View {
         panel.allowsMultipleSelection = true
         panel.canChooseFiles = true
         panel.canChooseDirectories = false
-        panel.allowedContentTypes = [.movie, .video, .mpeg4Movie, .quickTimeMovie, .image, .png, .jpeg, .heic, .gif, .tiff, .webP]
+        panel.allowedContentTypes = [
+            .movie, .video, .mpeg4Movie, .quickTimeMovie, .audio, .mp3, .wav, .aiff, .mpeg4Audio,
+            .image, .png, .jpeg, .heic, .gif, .tiff, .webP,
+        ]
         guard panel.runModal() == .OK else { return }
         let urls = panel.urls
         Task { await model.importFiles(urls) }
+    }
+}
+
+struct SoundBar: View {
+    @Bindable var model: EditorModel
+    var selection: SoundSelection
+    @State private var gain: Double = 1
+    @State private var slip: Double = 0
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Toggle(
+                "Mute",
+                isOn: Binding(
+                    get: { selection.muted },
+                    set: { value in
+                        Task { await model.setSound(id: selection.id, muted: value) }
+                    }
+                )
+            )
+            .toggleStyle(.checkbox)
+            Text("Level")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Slider(
+                value: $gain,
+                in: 0...2,
+                onEditingChanged: { editing in
+                    if !editing {
+                        Task { await model.setSound(id: selection.id, gain: gain) }
+                    }
+                }
+            )
+            .frame(width: 120)
+            Text("\(Int((gain * 100).rounded()))%")
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(.secondary)
+                .frame(width: 40, alignment: .leading)
+            if selection.slip != nil {
+                Text("Slip")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Slider(
+                    value: $slip,
+                    in: -2...2,
+                    onEditingChanged: { editing in
+                        if !editing {
+                            Task { await model.setSound(id: selection.id, slip: slip) }
+                        }
+                    }
+                )
+                .frame(width: 140)
+                .help("Positive plays the sound later. Negative plays it sooner.")
+                Text(slipReadout)
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .frame(width: 72, alignment: .leading)
+            }
+            Spacer()
+        }
+        .padding(.horizontal, 12)
+        .padding(.bottom, 6)
+        .onAppear { pull() }
+        .onChange(of: selection) { _, _ in pull() }
+    }
+
+    private var slipReadout: String {
+        let milliseconds = Int((slip * 1000).rounded())
+        if milliseconds > 0 { return "+\(milliseconds) ms" }
+        return "\(milliseconds) ms"
+    }
+
+    private func pull() {
+        gain = selection.gain
+        slip = selection.slip ?? 0
     }
 }
 

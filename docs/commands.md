@@ -57,7 +57,7 @@ Every MCP tool takes `project`, the absolute path of the project folder, except 
 
 `clips shift` takes `--id` and `--start`. `--duration` resizes the clip. `--lane` moves an overlay to that lane.
 
-`transcript` takes `--clip` or `--media`, plus `--model` and `--language`. `screenshots` takes `--clip`, `--at`, repeatable `--times`, and `--count`. `export` takes `--preset` and `--out`.
+`transcript` takes `--clip` or `--media`, plus `--engine`, `--model`, and `--language`. The engine defaults to `native`. `screenshots` takes `--clip`, `--at`, repeatable `--times`, and `--count`. `export` takes `--preset` and `--out`.
 
 MCP field types match the flags: strings for paths, names, tracks, and presets, and numbers for times, indexes, and lanes. `screenshots.times` is an array of numbers.
 
@@ -67,7 +67,7 @@ MCP field types match the flags: strings for paths, names, tracks, and presets, 
 
 Tool results are a text content item holding the command JSON. `screenshots` appends one `image/jpeg` content item per frame, in the same order as `frames`. A Smidio error comes back as the failure JSON with `isError: true`.
 
-The first `transcript` call downloads the Whisper model. Later calls reuse it for that process.
+The first native `transcript` call asks for Speech Recognition permission. `engine whisper` downloads a Whisper model on its first call and reuses it for that process.
 
 ## Connecting a client
 

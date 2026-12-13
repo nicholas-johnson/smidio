@@ -211,6 +211,29 @@ struct MCPServer {
                 to: &project
             )
             return try JSONResult.success(project: project, createdIDs: result.createdIDs)
+        case "clips_sound":
+            var project = try ProjectStore.open(at: try projectURL(args))
+            let result = try await ProjectStore.apply(
+                .setSound(
+                    id: try requiredString(args, "id"),
+                    muted: optionalBool(args["muted"]),
+                    gain: optionalDouble(args["gain"]),
+                    slip: optionalDouble(args["slip"])
+                ),
+                to: &project
+            )
+            return try JSONResult.success(project: project, createdIDs: result.createdIDs)
+        case "clips_cut":
+            var project = try ProjectStore.open(at: try projectURL(args))
+            let result = try await ProjectStore.apply(
+                .cut(
+                    from: try requiredDouble(args, "from"),
+                    to: try requiredDouble(args, "to"),
+                    scope: try optionalScope(args["scope"]) ?? .both
+                ),
+                to: &project
+            )
+            return try JSONResult.success(project: project, createdIDs: result.createdIDs)
         case "clips_remove":
             var project = try ProjectStore.open(at: try projectURL(args))
             let result = try await ProjectStore.apply(.remove(id: try requiredString(args, "id")), to: &project)
@@ -306,14 +329,14 @@ struct MCPServer {
             ),
             tool(
                 "transcript",
-                "Transcribe speech into words with precise timecodes. start and end are timeline seconds; pass start to clips_split at, or to clips_shift for a detached audio clip. in and out are source seconds; pass them to clips_trim or clips_add. timecode and endTimecode are HH:MM:SS:FF at the timeline frame rate, the frame those seconds snap to. Word edges are aligned to about 10 milliseconds. utterances group words into phrases with the same fields. Omit clip and media to transcribe every clip that plays sound, including detached audio. engine whisper is the default and downloads a model on the first call. engine native uses Apple Speech on this Mac and asks for Speech Recognition permission the first time.",
+                "Transcribe speech into words with precise timecodes. start and end are timeline seconds; pass start to clips_split at, or to clips_shift for a detached audio clip. in and out are source seconds; pass them to clips_trim or clips_add. timecode and endTimecode are HH:MM:SS:FF at the timeline frame rate, the frame those seconds snap to. Word edges are aligned to about 10 milliseconds. utterances group words into phrases with the same fields. Omit clip and media to transcribe every clip that plays sound, including detached audio. The default engine is native, Apple Speech on this Mac. The first native call asks for Speech Recognition permission. Pass engine whisper to download an on-device Whisper model instead.",
                 [
                     "project": stringProp("Absolute path of the project folder."),
                     "clip": stringProp("Transcribe one video, split, or detached audio clip."),
                     "media": stringProp("Transcribe one project file, such as media/clip.mp4. File times when it is not on the timeline."),
                     "model": stringProp("base, small, tiny, or an openai_whisper-* name. Defaults to base. Used by engine whisper."),
-                    "language": stringProp("Language code such as en. Whisper detects the language when this is omitted. Native uses the Mac language, or en-US when you pass en."),
-                    "engine": stringProp("whisper or native. whisper is the default. native uses Apple Speech and keeps the audio on this Mac."),
+                    "language": stringProp("Language code such as en. Native uses the Mac language when this is omitted, or en-US when you pass en. Whisper detects the language when this is omitted."),
+                    "engine": stringProp("native or whisper. native is the default and uses Apple Speech. whisper downloads an on-device model."),
                 ],
                 ["project"]
             ),
@@ -335,10 +358,10 @@ struct MCPServer {
             ),
             tool(
                 "clips_add",
-                "Add a file that already lives in media/. Video files go on the video track. Images can go on either track. Overlay images get a default rectangle. Omit lane and a free overlay track is used, adding one when the others overlap. The screen is split exactly while the split track has clips: they play back to back from splitStart, which layout_set start moves, and the video track fills the frame before and after.",
+                "Add a file that already lives in media/. Video files go on the video track. Images can go on either picture track or the overlay. Audio files, and a video's sound, go on the audio track: pass track audio and start. Overlay images get a default rectangle. Omit lane and a free overlay track is used, adding one when the others overlap. The screen is split exactly while the split track has clips: they play back to back from splitStart, which layout_set start moves, and the video track fills the frame before and after.",
                 [
                     "project": stringProp("Absolute path of the project folder."),
-                    "track": stringProp("video, split, or overlay. split is the second pane and turns split screen on."),
+                    "track": stringProp("video, split, overlay, or audio. audio places a recording on the audio lane."),
                     "media": stringProp("Project-relative path, such as media/clip.mp4."),
                     "in": numberProp("Source in point, in seconds."),
                     "out": numberProp("Source out point, in seconds."),
@@ -414,6 +437,29 @@ struct MCPServer {
                     "id": stringProp("Video clip id."),
                 ],
                 ["project", "id"]
+            ),
+            tool(
+                "clips_sound",
+                "Mute, set the level, or slip the sound without detaching it. slip is seconds: positive plays the sound later, negative plays it sooner. The picture stays. gain is 0 to 2, and 1 is the recorded level. On a detached or imported audio clip, set muted or gain and move the clip instead of slipping it.",
+                [
+                    "project": stringProp("Absolute path of the project folder."),
+                    "id": stringProp("Picture clip id, or an audio clip id such as a1."),
+                    "muted": ["type": "boolean", "description": "Silence this clip."],
+                    "gain": numberProp("Level from 0 to 2. 1 is the recorded level."),
+                    "slip": numberProp("Seconds to slip attached sound. Positive plays it later."),
+                ],
+                ["project", "id"]
+            ),
+            tool(
+                "clips_cut",
+                "Remove a timeline range, using transcript word start and end. both closes the gap in the picture and the sound. picture removes the picture and leaves the sound where it was. sound silences that range and leaves the picture.",
+                [
+                    "project": stringProp("Absolute path of the project folder."),
+                    "from": numberProp("Range start, in timeline seconds."),
+                    "to": numberProp("Range end, in timeline seconds."),
+                    "scope": stringProp("both, picture, or sound. Defaults to both."),
+                ],
+                ["project", "from", "to"]
             ),
             tool(
                 "clips_remove",
@@ -625,6 +671,26 @@ private func requiredInt(_ args: [String: Any], _ key: String) throws -> Int {
     return value
 }
 
+private func optionalBool(_ value: Any?) -> Bool? {
+    if let bool = value as? Bool { return bool }
+    if let text = value as? String {
+        switch text.lowercased() {
+        case "true": return true
+        case "false": return false
+        default: return nil
+        }
+    }
+    return nil
+}
+
+private func optionalScope(_ value: Any?) throws -> CutScope? {
+    guard let raw = value as? String, !raw.isEmpty else { return nil }
+    guard let scope = CutScope(rawValue: raw) else {
+        throw SmidioError.io("scope must be both, picture, or sound.")
+    }
+    return scope
+}
+
 private func optionalInt(_ value: Any?) -> Int? {
     if let number = value as? NSNumber { return number.intValue }
     if let text = value as? String, let number = Int(text) { return number }
@@ -633,7 +699,7 @@ private func optionalInt(_ value: Any?) -> Int? {
 
 private func requiredTrack(_ value: Any?) throws -> Track {
     guard let raw = value as? String, let track = Track(rawValue: raw) else {
-        throw SmidioError.io("track must be video, split, or overlay.")
+        throw SmidioError.io("track must be video, split, overlay, or audio.")
     }
     return track
 }

@@ -33,7 +33,7 @@ public enum TranscriptService {
             case .video(_, let hasAudio) where !hasAudio:
                 silent += 1
                 continue
-            case .video:
+            case .video, .audio:
                 break
             }
             let segments: [SpokenSegment]

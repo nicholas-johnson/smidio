@@ -3,7 +3,7 @@ import Foundation
 import SmidioCore
 import Speech
 
-/// Apple Speech, as an opt-in engine. Recognition runs in a small app launched by Launch Services.
+/// Apple Speech, the default engine. Recognition runs in a small app launched by Launch Services.
 /// Calling Speech inside `smidio-mcp` aborts under Cursor, because the responsible process has no usage description.
 public enum NativeSpeech {
     static let workerFlag = "--smidio-speech-worker"
@@ -285,38 +285,48 @@ private enum NativeRecognizer {
         )
     }
 
+    /// File recognition finishes on the main run loop. A background queue delivers partial words and then waits out the timeout.
     private static func recognize(url: URL, recognizer: SFSpeechRecognizer, timeout: Double) async throws -> [SpokenWord] {
-        let request = SFSpeechURLRecognitionRequest(url: url)
+        try await withCheckedThrowingContinuation { continuation in
+            let job = MainSpeechJob(url: url, recognizer: recognizer, timeout: timeout, continuation: continuation)
+            if Thread.isMainThread {
+                recognizeOnMain(job)
+            } else {
+                DispatchQueue.main.async {
+                    recognizeOnMain(job)
+                }
+            }
+        }
+    }
+
+    private static func recognizeOnMain(_ job: MainSpeechJob) {
+        let request = SFSpeechURLRecognitionRequest(url: job.url)
         request.shouldReportPartialResults = true
         request.addsPunctuation = true
         request.requiresOnDeviceRecognition = true
-        let queue = OperationQueue()
-        queue.qualityOfService = .userInitiated
-        recognizer.queue = queue
+        job.recognizer.queue = OperationQueue.main
         let handle = RecognitionHandle()
-        return try await withCheckedThrowingContinuation { continuation in
-            let task = recognizer.recognitionTask(with: request) { result, error in
-                if let result {
-                    handle.store(closeOpenEnds(result.bestTranscription.segments.map(word(from:))))
-                    if result.isFinal {
-                        handle.finish(error: nil, continuation: continuation)
-                    }
-                }
-                if let error {
-                    handle.finish(error: error, continuation: continuation)
-                }
+        let task = job.recognizer.recognitionTask(with: request) { result, error in
+            if let result {
+                handle.store(closeOpenEnds(result.bestTranscription.segments.map(word(from:))))
+                if result.isFinal { handle.markDone(error: nil) }
             }
-            handle.store(task)
-            let sleeper = Task {
-                try? await Task.sleep(nanoseconds: UInt64(timeout * 1_000_000_000))
-                handle.finish(
-                    error: SmidioError.io("Native transcription timed out."),
-                    continuation: continuation
-                )
-                handle.cancel()
-            }
-            handle.store(sleeper: sleeper)
+            if let error { handle.markDone(error: error) }
         }
+        let deadline = Date().addingTimeInterval(job.timeout)
+        while !handle.isFinished {
+            if task.state == .completed {
+                handle.markDone(error: task.error)
+                break
+            }
+            if Date() >= deadline {
+                task.cancel()
+                handle.markDone(error: SmidioError.io("Native transcription timed out."))
+                break
+            }
+            RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.1))
+        }
+        handle.resume(job.continuation)
     }
 
     private static func word(from segment: SFTranscriptionSegment) -> SpokenWord {
@@ -352,12 +362,36 @@ private enum NativeRecognizer {
     }
 }
 
+private final class MainSpeechJob: @unchecked Sendable {
+    let url: URL
+    let recognizer: SFSpeechRecognizer
+    let timeout: Double
+    let continuation: CheckedContinuation<[SpokenWord], Error>
+
+    init(
+        url: URL,
+        recognizer: SFSpeechRecognizer,
+        timeout: Double,
+        continuation: CheckedContinuation<[SpokenWord], Error>
+    ) {
+        self.url = url
+        self.recognizer = recognizer
+        self.timeout = timeout
+        self.continuation = continuation
+    }
+}
+
 private final class RecognitionHandle: @unchecked Sendable {
-    private var task: SFSpeechRecognitionTask?
-    private var sleeper: Task<Void, Never>?
     private let lock = NSLock()
     private var latest: [SpokenWord] = []
     private var finished = false
+    private var failure: Error?
+
+    var isFinished: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return finished
+    }
 
     func store(_ words: [SpokenWord]) {
         lock.lock()
@@ -365,39 +399,26 @@ private final class RecognitionHandle: @unchecked Sendable {
         lock.unlock()
     }
 
-    func store(_ task: SFSpeechRecognitionTask) {
-        lock.lock()
-        self.task = task
-        lock.unlock()
-    }
-
-    func store(sleeper: Task<Void, Never>) {
-        lock.lock()
-        self.sleeper = sleeper
-        let done = finished
-        lock.unlock()
-        if done { sleeper.cancel() }
-    }
-
-    func cancel() {
-        lock.lock()
-        task?.cancel()
-        lock.unlock()
-    }
-
-    func finish(error: Error?, continuation: CheckedContinuation<[SpokenWord], Error>) {
+    func markDone(error: Error?) {
         lock.lock()
         if finished {
             lock.unlock()
             return
         }
         finished = true
-        let words = latest
-        let sleeper = self.sleeper
+        if let error { failure = error }
         lock.unlock()
-        sleeper?.cancel()
-        if let error, words.isEmpty {
-            continuation.resume(throwing: speechError(error))
+        CFRunLoopStop(CFRunLoopGetMain())
+    }
+
+    func resume(_ continuation: CheckedContinuation<[SpokenWord], Error>) {
+        lock.lock()
+        let words = latest
+        let failure = self.failure
+        finished = true
+        lock.unlock()
+        if let failure, words.isEmpty {
+            continuation.resume(throwing: speechError(failure))
         } else {
             continuation.resume(returning: words)
         }

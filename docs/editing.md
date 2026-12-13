@@ -74,15 +74,16 @@ After that, `clips shift` moves the audio clip's `start`. `clips trim` changes i
 
 ## Transcripts
 
-`TranscriptService` sends each media file through Whisper, then `Transcripts` places the words onto the clips that play that file.
+`TranscriptService` sends each media file through Apple Speech, then `Transcripts` places the words onto the clips that play that file. Pass `--engine whisper` to use Whisper instead.
 
 - Omit the clip and the media path to transcribe every file that plays sound.
 - `--clip` limits placement to that picture clip, or to that audio clip. A detached picture places words on the audio clips that overlap its source range.
 - `--media` transcribes one project file. When nothing on the timeline plays it, `start` and `end` stay in file seconds and `clip` is omitted.
 - Pass a clip or a media path, not both.
 - Silent videos are skipped. An image, including an overlay, has nothing to transcribe.
-- `--model` is `tiny`, `base`, `small`, or a full `openai_whisper-*` name. `base` and `openai_whisper-base` are the same model. The default is `base`.
-- `--language` is a language code such as `en`. Omit it for detection.
+- `--engine` is `native` or `whisper`. The default is `native` (Apple Speech on this Mac). The first native call asks for Speech Recognition permission.
+- `--model` applies to `whisper`: `tiny`, `base`, `small`, or a full `openai_whisper-*` name. `base` and `openai_whisper-base` are the same model. The default is `base`.
+- `--language` is a language code such as `en`. Native uses the Mac language when this is omitted. Whisper detects the language.
 
 Each word object:
 
@@ -98,7 +99,7 @@ Each word object:
 
 `utterances` group words into phrases. A gap of more than 0.35 seconds, or a change of clip, starts a new phrase. The phrase has the same time fields and a joined `text`.
 
-Whisper's word times are then pulled to the nearest speech onset and offset within about 0.4 seconds. Continuous speech with no silence nearby keeps the recognizer's time. The model sees an m4a extract, so the video file stays closed.
+Word times are then pulled to the nearest speech onset and offset within about 0.4 seconds. Continuous speech with no silence nearby keeps the recognizer's time. The recognizer sees an m4a extract, so the video file stays closed.
 
 ## Screenshots
 

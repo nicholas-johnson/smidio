@@ -49,6 +49,7 @@ public struct StillPlacement: Sendable {
 public struct CompositionBuild {
     public var composition: AVMutableComposition
     public var videoComposition: AVMutableVideoComposition
+    public var audioMix: AVAudioMix?
     public var stills: [StillPlacement]
     public var duration: Double
 }
@@ -64,6 +65,7 @@ public enum CompositionBuilder {
         let overlayFrames = timeline.overlay.map { Timebase.frames($0.start + $0.duration, fps: fps) }.max() ?? 0
 
         var loaded: [String: LoadedVideo] = [:]
+        var sounds: [String: LoadedSound] = [:]
         for plan in plans {
             for clip in plan.clips where !isImage(clip) {
                 if loaded[clip.media] != nil { continue }
@@ -71,12 +73,17 @@ public enum CompositionBuilder {
                 loaded[clip.media] = try await loadVideo(url)
             }
         }
-        for clip in timeline.audio where loaded[clip.media] == nil {
+        for clip in timeline.audio where loaded[clip.media] == nil && sounds[clip.media] == nil {
             if MediaPaths.isImageExtension(URL(fileURLWithPath: clip.media)) {
                 throw SmidioError.noAudio(clip.id)
             }
             let url = try MediaPaths.resolve(clip.media, root: project.root)
-            loaded[clip.media] = try await loadVideo(url)
+            let source = try await loadAudioSource(url)
+            if let video = source.video {
+                loaded[clip.media] = video
+            } else if let sound = source.sound {
+                sounds[clip.media] = sound
+            }
         }
 
         let composition = AVMutableComposition()
@@ -84,6 +91,7 @@ public enum CompositionBuilder {
         var slices: [Slice] = []
         var stills: [StillPlacement] = []
         var paneFrames: [Int] = []
+        var gains: [GainPoint] = []
         for plan in plans {
             let frames = try await assemble(
                 plan: plan,
@@ -93,7 +101,8 @@ public enum CompositionBuilder {
                 loaded: loaded,
                 blank: &blank,
                 slices: &slices,
-                stills: &stills
+                stills: &stills,
+                gains: &gains
             )
             paneFrames.append(frames)
         }
@@ -129,7 +138,13 @@ public enum CompositionBuilder {
             )
         }
 
-        try await insertDetachedAudio(timeline: timeline, composition: composition, loaded: loaded)
+        try await insertDetachedAudio(
+            timeline: timeline,
+            composition: composition,
+            loaded: loaded,
+            sounds: sounds,
+            gains: &gains
+        )
 
         let videoComposition = AVMutableVideoComposition()
         videoComposition.renderSize = canvas
@@ -139,6 +154,7 @@ public enum CompositionBuilder {
         return CompositionBuild(
             composition: composition,
             videoComposition: videoComposition,
+            audioMix: mix(from: gains, fps: fps),
             stills: stills,
             duration: Timebase.seconds(totalFrames, fps: fps)
         )
@@ -190,13 +206,17 @@ public enum CompositionBuilder {
         loaded: [String: LoadedVideo],
         blank: inout Blank?,
         slices: inout [Slice],
-        stills: inout [StillPlacement]
+        stills: inout [StillPlacement],
+        gains: inout [GainPoint]
     ) async throws -> Int {
         let fps = timeline.preset.fps
         let placements = placements(for: plan.clips, fps: fps, from: plan.offset)
         guard !placements.isEmpty else { return 0 }
         let paneNeedsAudio = placements.contains { placement in
-            placement.clip.attached
+            let sound = placement.clip.sound
+            return placement.clip.attached
+                && !sound.muted
+                && sound.gain > 0.0001
                 && !placement.isImage
                 && loaded[placement.clip.media]?.audioTrack != nil
         }
@@ -282,42 +302,14 @@ public enum CompositionBuilder {
                     compositionVideo.scaleTimeRange(CMTimeRange(start: at, duration: sourceRange.duration), toDuration: wanted)
                 }
                 if paneNeedsAudio, let compositionAudio {
-                    if placement.clip.attached, let audio = source.audioTrack {
-                        let audioRange = (try? await audio.load(.timeRange))?.intersection(requested) ?? sourceRange
-                        if audioRange.isValid, audioRange.duration.seconds > 0 {
-                            do {
-                                try compositionAudio.insertTimeRange(audioRange, of: audio, at: at)
-                                if abs(audioRange.duration.seconds - wanted.seconds) > 0.0005 {
-                                    compositionAudio.scaleTimeRange(
-                                        CMTimeRange(start: at, duration: audioRange.duration),
-                                        toDuration: wanted
-                                    )
-                                }
-                            } catch {
-                                if blank == nil { blank = try await PlaceholderMovie.load() }
-                                if let blank {
-                                    try insertBlankAudio(
-                                        at: placement.startFrame,
-                                        length: placement.length,
-                                        fps: fps,
-                                        audioTrack: compositionAudio,
-                                        blank: blank
-                                    )
-                                }
-                            }
-                        }
-                    } else {
-                        if blank == nil { blank = try await PlaceholderMovie.load() }
-                        if let blank {
-                            try insertBlankAudio(
-                                at: placement.startFrame,
-                                length: placement.length,
-                                fps: fps,
-                                audioTrack: compositionAudio,
-                                blank: blank
-                            )
-                        }
-                    }
+                    try await insertAttachedSound(
+                        placement: placement,
+                        source: source,
+                        compositionAudio: compositionAudio,
+                        fps: fps,
+                        blank: &blank,
+                        gains: &gains
+                    )
                 }
                 slices.append(
                     Slice(
@@ -407,17 +399,148 @@ public enum CompositionBuilder {
         return end
     }
 
+    private struct LoadedSound {
+        var asset: AVAsset
+        var track: AVAssetTrack
+    }
+
+    private struct GainPoint {
+        var track: AVMutableCompositionTrack
+        var frame: Int
+        var gain: Float
+    }
+
+    private static func loadAudioSource(_ url: URL) async throws -> (video: LoadedVideo?, sound: LoadedSound?) {
+        let asset = AVURLAsset(url: url)
+        let videos = try await asset.loadTracks(withMediaType: .video)
+        let audios = try await asset.loadTracks(withMediaType: .audio)
+        if let video = videos.first {
+            let natural = try await video.load(.naturalSize)
+            let preferred = try await video.load(.preferredTransform)
+            return (
+                LoadedVideo(
+                    asset: asset,
+                    videoTrack: video,
+                    audioTrack: audios.first,
+                    naturalSize: natural,
+                    preferredTransform: preferred
+                ),
+                nil
+            )
+        }
+        guard let audio = audios.first else { throw SmidioError.unsupportedMedia(url.lastPathComponent) }
+        return (nil, LoadedSound(asset: asset, track: audio))
+    }
+
+    private static func insertAttachedSound(
+        placement: Placement,
+        source: LoadedVideo,
+        compositionAudio: AVMutableCompositionTrack,
+        fps: Int,
+        blank: inout Blank?,
+        gains: inout [GainPoint]
+    ) async throws {
+        let sound = placement.clip.sound
+        let silent = !placement.clip.attached || sound.muted || sound.gain <= 0.0001 || source.audioTrack == nil
+        if silent {
+            if blank == nil { blank = try await PlaceholderMovie.load() }
+            if let blank {
+                try insertBlankAudio(
+                    at: placement.startFrame,
+                    length: placement.length,
+                    fps: fps,
+                    audioTrack: compositionAudio,
+                    blank: blank
+                )
+            }
+            return
+        }
+        guard let audio = source.audioTrack else { return }
+        let inFrame = Timebase.frames(placement.clip.sourceIn, fps: fps)
+        let limit = max(0, placement.length - 1)
+        var slip = Timebase.frames(sound.slip, fps: fps)
+        if slip > limit { slip = limit }
+        if slip < -limit { slip = -limit }
+        var audioStart = placement.startFrame
+        var audioLength = placement.length
+        var sourceFrame = inFrame
+        if slip > 0 {
+            if blank == nil { blank = try await PlaceholderMovie.load() }
+            if let blank {
+                try insertBlankAudio(
+                    at: placement.startFrame,
+                    length: slip,
+                    fps: fps,
+                    audioTrack: compositionAudio,
+                    blank: blank
+                )
+            }
+            audioStart += slip
+            audioLength -= slip
+        } else if slip < 0 {
+            sourceFrame += -slip
+            audioLength += slip
+        }
+        let at = cm(audioStart, fps: fps)
+        let wanted = cm(audioLength, fps: fps)
+        let trackRange = try await audio.load(.timeRange)
+        let requested = CMTimeRange(start: cm(sourceFrame, fps: fps), duration: wanted)
+        let audioRange = trackRange.intersection(requested)
+        var placed = false
+        if audioRange.isValid, audioRange.duration.seconds > 0 {
+            do {
+                try compositionAudio.insertTimeRange(audioRange, of: audio, at: at)
+                if abs(audioRange.duration.seconds - wanted.seconds) > 0.0005 {
+                    compositionAudio.scaleTimeRange(
+                        CMTimeRange(start: at, duration: audioRange.duration),
+                        toDuration: wanted
+                    )
+                }
+                placed = true
+                gains.append(GainPoint(track: compositionAudio, frame: audioStart, gain: Float(sound.gain)))
+            } catch {
+                placed = false
+            }
+        }
+        if !placed {
+            if blank == nil { blank = try await PlaceholderMovie.load() }
+            if let blank {
+                try insertBlankAudio(
+                    at: audioStart,
+                    length: audioLength,
+                    fps: fps,
+                    audioTrack: compositionAudio,
+                    blank: blank
+                )
+            }
+        }
+        if slip < 0 {
+            if blank == nil { blank = try await PlaceholderMovie.load() }
+            if let blank {
+                try insertBlankAudio(
+                    at: audioStart + audioLength,
+                    length: -slip,
+                    fps: fps,
+                    audioTrack: compositionAudio,
+                    blank: blank
+                )
+            }
+        }
+    }
+
     private static func insertDetachedAudio(
         timeline: Timeline,
         composition: AVMutableComposition,
-        loaded: [String: LoadedVideo]
+        loaded: [String: LoadedVideo],
+        sounds: [String: LoadedSound],
+        gains: inout [GainPoint]
     ) async throws {
         let fps = timeline.preset.fps
         for clip in timeline.audio {
             let length = Timebase.frames(clip.sourceOut, fps: fps) - Timebase.frames(clip.sourceIn, fps: fps)
-            guard length > 0 else { continue }
-            guard let source = loaded[clip.media] else { throw SmidioError.mediaNotFound(clip.media) }
-            guard let audio = source.audioTrack else { throw SmidioError.noAudio(clip.id) }
+            guard length > 0, !clip.sound.muted, clip.sound.gain > 0.0001 else { continue }
+            let audio = loaded[clip.media]?.audioTrack ?? sounds[clip.media]?.track
+            guard let audio else { throw SmidioError.noAudio(clip.id) }
             guard let track = composition.addMutableTrack(
                 withMediaType: .audio,
                 preferredTrackID: kCMPersistentTrackID_Invalid
@@ -440,7 +563,22 @@ public enum CompositionBuilder {
             if abs(sourceRange.duration.seconds - wanted.seconds) > 0.0005 {
                 track.scaleTimeRange(CMTimeRange(start: at, duration: sourceRange.duration), toDuration: wanted)
             }
+            gains.append(GainPoint(track: track, frame: Timebase.frames(clip.start, fps: fps), gain: Float(clip.sound.gain)))
         }
+    }
+
+    private static func mix(from gains: [GainPoint], fps: Int) -> AVMutableAudioMix? {
+        guard gains.contains(where: { abs($0.gain - 1) > 0.001 }) else { return nil }
+        let mix = AVMutableAudioMix()
+        var grouped: [CMPersistentTrackID: AVMutableAudioMixInputParameters] = [:]
+        for point in gains {
+            let id = point.track.trackID
+            let params = grouped[id] ?? AVMutableAudioMixInputParameters(track: point.track)
+            params.setVolume(point.gain, at: cm(point.frame, fps: fps))
+            grouped[id] = params
+        }
+        mix.inputParameters = Array(grouped.values)
+        return mix
     }
 
     private static func placements(for clips: [VideoClip], fps: Int, from first: Int = 0) -> [Placement] {

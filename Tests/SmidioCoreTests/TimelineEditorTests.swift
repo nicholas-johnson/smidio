@@ -178,6 +178,106 @@ final class TimelineEditorTests: XCTestCase {
         XCTAssertFalse(String(decoding: data, as: UTF8.self).contains("\"attached\" : true"))
     }
 
+    func testSoundSlipLevelAndCuts() async throws {
+        let media = MemoryCatalog(items: [
+            "media/talk.mp4": .video(duration: 4, hasAudio: true),
+            "media/mic.m4a": .audio(duration: 3),
+            "media/silent.mp4": .video(duration: 2, hasAudio: false),
+        ])
+        var timeline = Timeline(name: "Cut", preset: .youtube)
+        _ = try await TimelineEditor.apply(
+            .add(track: .video, media: "media/talk.mp4", sourceIn: 0, sourceOut: 4, duration: nil, index: nil, start: nil),
+            to: &timeline,
+            media: media
+        )
+        _ = try await TimelineEditor.apply(
+            .setSound(id: "c1", muted: false, gain: 0.5, slip: 0.5),
+            to: &timeline,
+            media: media
+        )
+        XCTAssertEqual(timeline.video[0].sound.gain, 0.5)
+        XCTAssertEqual(timeline.video[0].sound.slip, 0.5)
+        XCTAssertFalse(timeline.video[0].sound.muted)
+        let saved = String(decoding: try TimelineJSON.data(timeline), as: UTF8.self)
+        XCTAssertTrue(saved.contains("\"slip\""))
+        let decoded = try TimelineJSON.decode(try TimelineJSON.data(timeline))
+        XCTAssertEqual(decoded.video[0].sound, timeline.video[0].sound)
+
+        _ = try await TimelineEditor.apply(
+            .add(track: .audio, media: "media/mic.m4a", sourceIn: nil, sourceOut: nil, duration: nil, index: nil, start: 1),
+            to: &timeline,
+            media: media
+        )
+        XCTAssertEqual(timeline.audio.map(\.id), ["a1"])
+        XCTAssertEqual(timeline.audio[0].start, 1)
+        XCTAssertEqual(timeline.audio[0].sourceOut, 3)
+        do {
+            _ = try await TimelineEditor.apply(
+                .setSound(id: "a1", muted: nil, gain: nil, slip: 0.2),
+                to: &timeline,
+                media: media
+            )
+            XCTFail("An audio clip is moved, not slipped.")
+        } catch let error as SmidioError {
+            XCTAssertTrue(error.description.contains("audio lane"))
+        }
+        do {
+            _ = try await TimelineEditor.apply(
+                .add(track: .video, media: "media/mic.m4a", sourceIn: nil, sourceOut: nil, duration: nil, index: nil, start: nil),
+                to: &timeline,
+                media: media
+            )
+            XCTFail("A recording does not go on the picture lane.")
+        } catch let error as SmidioError {
+            XCTAssertTrue(error.description.contains("audio track"))
+        }
+
+        var both = Timeline(name: "Both", preset: .youtube)
+        _ = try await TimelineEditor.apply(
+            .add(track: .video, media: "media/talk.mp4", sourceIn: 0, sourceOut: 4, duration: nil, index: nil, start: nil),
+            to: &both,
+            media: media
+        )
+        _ = try await TimelineEditor.apply(.cut(from: 1, to: 2, scope: .both), to: &both, media: media)
+        XCTAssertEqual(both.video.count, 2)
+        XCTAssertEqual(both.video[0].sourceOut, 1)
+        XCTAssertEqual(both.video[1].sourceIn, 2)
+        XCTAssertEqual(both.video[1].sourceOut, 4)
+        XCTAssertEqual(both.span(id: "c2")?.start, 1)
+        XCTAssertEqual(both.duration, 3, accuracy: 0.001)
+
+        var sound = Timeline(name: "Sound", preset: .youtube)
+        _ = try await TimelineEditor.apply(
+            .add(track: .video, media: "media/talk.mp4", sourceIn: 0, sourceOut: 4, duration: nil, index: nil, start: nil),
+            to: &sound,
+            media: media
+        )
+        _ = try await TimelineEditor.apply(.cut(from: 1, to: 2, scope: .sound), to: &sound, media: media)
+        XCTAssertEqual(sound.video.count, 3)
+        XCTAssertEqual(sound.duration, 4, accuracy: 0.001)
+        XCTAssertFalse(sound.video[0].sound.muted)
+        XCTAssertTrue(sound.video[1].sound.muted)
+        XCTAssertEqual(sound.video[1].sourceIn, 1)
+        XCTAssertEqual(sound.video[1].sourceOut, 2)
+        XCTAssertFalse(sound.video[2].sound.muted)
+
+        var picture = Timeline(name: "Picture", preset: .youtube)
+        _ = try await TimelineEditor.apply(
+            .add(track: .video, media: "media/talk.mp4", sourceIn: 0, sourceOut: 4, duration: nil, index: nil, start: nil),
+            to: &picture,
+            media: media
+        )
+        _ = try await TimelineEditor.apply(.cut(from: 1, to: 2, scope: .picture), to: &picture, media: media)
+        XCTAssertEqual(picture.video.count, 2)
+        XCTAssertFalse(picture.video[0].attached)
+        XCTAssertEqual(picture.audio.count, 1)
+        XCTAssertEqual(picture.audio[0].start, 0)
+        XCTAssertEqual(picture.audio[0].sourceIn, 0)
+        XCTAssertEqual(picture.audio[0].sourceOut, 4)
+        XCTAssertEqual(picture.duration, 4, accuracy: 0.001)
+        XCTAssertEqual(picture.spans().filter { $0.track == .video }.map(\.end).max(), 3)
+    }
+
     func testAdditionalOverlayLanes() async throws {
         let media = MemoryCatalog(items: [
             "media/logo.png": .image(width: 200, height: 100),
@@ -468,6 +568,53 @@ final class ExportTests: XCTestCase {
         let frame = picture.segments.first { !$0.isEmpty }
         XCTAssertEqual(frame?.timeMapping.target.start.seconds ?? -1, 0, accuracy: 0.05)
         XCTAssertEqual(build.duration, 1.5, accuracy: 0.05)
+    }
+
+    func testSlipDelaysAttachedSoundAndMuteSilencesIt() async throws {
+        let scratch = try makeScratch()
+        defer { try? FileManager.default.removeItem(at: scratch) }
+        var project = try ProjectStore.create(at: scratch.appendingPathComponent("Edit"), preset: .youtube)
+        let movie = scratch.appendingPathComponent("tone.mov")
+        try await SolidMovie.write(
+            url: movie,
+            size: CGSize(width: 320, height: 240),
+            seconds: 1,
+            fps: 30,
+            red: 0,
+            green: 1,
+            blue: 0,
+            audio: true
+        )
+        let videoMedia = try ProjectStore.importMedia(from: movie, into: project)
+        _ = try await ProjectStore.apply(
+            .add(track: .video, media: videoMedia, sourceIn: nil, sourceOut: nil, duration: nil, index: nil, start: nil),
+            to: &project
+        )
+        _ = try await ProjectStore.apply(.setSound(id: "c1", muted: nil, gain: 0.5, slip: 0.5), to: &project)
+        let slipped = try await CompositionBuilder.build(project)
+        let name = URL(fileURLWithPath: videoMedia).lastPathComponent
+        let track = try XCTUnwrap(slipped.composition.tracks(withMediaType: .audio).first)
+        let spoken = track.segments.first { $0.sourceURL?.lastPathComponent == name }
+        XCTAssertEqual(spoken?.timeMapping.target.start.seconds ?? -1, 0.5, accuracy: 0.05)
+        let picture = try XCTUnwrap(slipped.composition.tracks(withMediaType: .video).first?.segments.first { !$0.isEmpty })
+        XCTAssertEqual(picture.timeMapping.target.start.seconds, 0, accuracy: 0.05)
+        var startVolume: Float = 0
+        var endVolume: Float = 0
+        var ramp = CMTimeRange()
+        let params = try XCTUnwrap(slipped.audioMix?.inputParameters.first)
+        XCTAssertTrue(
+            params.getVolumeRamp(
+                for: CMTime(seconds: 0.6, preferredTimescale: 600),
+                startVolume: &startVolume,
+                endVolume: &endVolume,
+                timeRange: &ramp
+            )
+        )
+        XCTAssertEqual(startVolume, 0.5, accuracy: 0.02)
+
+        _ = try await ProjectStore.apply(.setSound(id: "c1", muted: true, gain: nil, slip: nil), to: &project)
+        let muted = try await CompositionBuilder.build(project)
+        XCTAssertTrue(muted.composition.tracks(withMediaType: .audio).isEmpty)
     }
 
     func testExportBakesTheOverlayIntoTheTopLeft() async throws {
