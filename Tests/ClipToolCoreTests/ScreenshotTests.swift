@@ -4,7 +4,7 @@ import ImageIO
 import UniformTypeIdentifiers
 import XCTest
 
-@testable import SmidioCore
+@testable import ClipToolCore
 
 final class ScreenshotTests: XCTestCase {
     func testFramesSpreadAcrossTheTimeline() throws {
@@ -60,12 +60,12 @@ final class ScreenshotTests: XCTestCase {
         XCTAssertThrowsError(
             try ScreenshotPlan.times(timeline: timeline, clipID: nil, at: 2, times: [], count: nil)
         ) { error in
-            XCTAssertEqual(error as? SmidioError, .timeOutOfRange)
+            XCTAssertEqual(error as? ClipToolError, .timeOutOfRange)
         }
         XCTAssertThrowsError(
             try ScreenshotPlan.times(timeline: timeline, clipID: "missing", at: nil, times: [], count: nil)
         ) { error in
-            XCTAssertEqual(error as? SmidioError, .clipNotFound("missing"))
+            XCTAssertEqual(error as? ClipToolError, .clipNotFound("missing"))
         }
         XCTAssertThrowsError(
             try ScreenshotPlan.times(
@@ -76,7 +76,7 @@ final class ScreenshotTests: XCTestCase {
                 count: nil
             )
         ) { error in
-            XCTAssertEqual(error as? SmidioError, .emptyTimeline)
+            XCTAssertEqual(error as? ClipToolError, .emptyTimeline)
         }
         let tooMany = Array(repeating: 0.1, count: ScreenshotPlan.maxExplicit + 1)
         XCTAssertThrowsError(
@@ -133,7 +133,7 @@ final class ScreenshotTests: XCTestCase {
     }
 
     func testCaptureBakesTheOverlayIntoTheTopLeft() async throws {
-        let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("smidio-\(UUID().uuidString)", isDirectory: true)
+        let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("clip-tool-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: scratch) }
         var project = try ProjectStore.create(at: scratch.appendingPathComponent("Cut"), preset: .youtube)

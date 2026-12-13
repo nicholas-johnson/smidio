@@ -34,7 +34,7 @@ public enum Exporter {
             asset: build.composition,
             presetName: AVAssetExportPresetHighestQuality
         ) else {
-            throw SmidioError.exportFailed("Could not start an export session.")
+            throw ClipToolError.exportFailed("Could not start an export session.")
         }
         session.videoComposition = build.videoComposition
         session.audioMix = build.audioMix
@@ -44,10 +44,10 @@ public enum Exporter {
         session.fileLengthLimit = max(bytes, 1_500_000)
         do {
             try await session.export(to: outputURL, as: .mp4)
-        } catch let error as SmidioError {
+        } catch let error as ClipToolError {
             throw error
         } catch {
-            throw SmidioError.exportFailed(error.localizedDescription)
+            throw ClipToolError.exportFailed(error.localizedDescription)
         }
         return outputURL
     }

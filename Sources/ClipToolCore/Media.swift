@@ -8,13 +8,13 @@ public enum MediaPaths {
     /// Accepts a `media/...` path and rejects absolute paths and `..`.
     public static func normalize(_ path: String) throws -> String {
         let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { throw SmidioError.mediaOutsideProject(path) }
-        if trimmed.hasPrefix("/") { throw SmidioError.mediaOutsideProject(path) }
+        guard !trimmed.isEmpty else { throw ClipToolError.mediaOutsideProject(path) }
+        if trimmed.hasPrefix("/") { throw ClipToolError.mediaOutsideProject(path) }
         let parts = trimmed.split(separator: "/").map(String.init)
         guard !parts.isEmpty, !parts.contains(".."), !parts.contains("") else {
-            throw SmidioError.mediaOutsideProject(path)
+            throw ClipToolError.mediaOutsideProject(path)
         }
-        guard parts.first == "media" else { throw SmidioError.mediaOutsideProject(path) }
+        guard parts.first == "media" else { throw ClipToolError.mediaOutsideProject(path) }
         return parts.joined(separator: "/")
     }
 
@@ -24,7 +24,7 @@ public enum MediaPaths {
         let root = root.standardizedFileURL
         let url = root.appendingPathComponent(normal).standardizedFileURL
         let rootPath = root.path.hasSuffix("/") ? root.path : root.path + "/"
-        guard url.path.hasPrefix(rootPath) else { throw SmidioError.mediaOutsideProject(relative) }
+        guard url.path.hasPrefix(rootPath) else { throw ClipToolError.mediaOutsideProject(relative) }
         return url
     }
 
@@ -45,7 +45,7 @@ public struct DiskMediaCatalog: MediaCatalog, Sendable {
     public func kind(of relativePath: String) async throws -> MediaKind {
         let url = try MediaPaths.resolve(relativePath, root: root)
         guard FileManager.default.fileExists(atPath: url.path) else {
-            throw SmidioError.mediaNotFound(relativePath)
+            throw ClipToolError.mediaNotFound(relativePath)
         }
         if MediaPaths.isImageExtension(url) {
             let size = ImageFiles.pixelSize(url) ?? (width: 0, height: 0)
@@ -78,11 +78,11 @@ enum VideoProbe {
         let asset = AVURLAsset(url: url)
         let duration = try await asset.load(.duration)
         let seconds = duration.seconds
-        guard seconds.isFinite, seconds > 0 else { throw SmidioError.unsupportedMedia(label) }
+        guard seconds.isFinite, seconds > 0 else { throw ClipToolError.unsupportedMedia(label) }
         let tracks = try await asset.loadTracks(withMediaType: .video)
         let audio = try await asset.loadTracks(withMediaType: .audio)
         if tracks.isEmpty {
-            guard !audio.isEmpty else { throw SmidioError.unsupportedMedia(label) }
+            guard !audio.isEmpty else { throw ClipToolError.unsupportedMedia(label) }
             return .audio(duration: seconds)
         }
         return .video(duration: seconds, hasAudio: !audio.isEmpty)

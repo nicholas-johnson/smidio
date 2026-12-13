@@ -1,8 +1,8 @@
 import CoreGraphics
 import XCTest
 
-@testable import SmidioApp
-@testable import SmidioCore
+@testable import ClipToolApp
+@testable import ClipToolCore
 
 @MainActor
 final class SplitScreenEditingTests: XCTestCase {
@@ -174,7 +174,7 @@ private final class SplitFixture {
     let movie: URL
 
     init() async throws {
-        scratch = FileManager.default.temporaryDirectory.appendingPathComponent("smidio-\(UUID().uuidString)", isDirectory: true)
+        scratch = FileManager.default.temporaryDirectory.appendingPathComponent("clip-tool-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
         movie = scratch.appendingPathComponent("tone.mov")
         try await SolidMovie.write(

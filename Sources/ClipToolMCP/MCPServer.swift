@@ -1,10 +1,10 @@
 import Foundation
-import SmidioCore
-import SmidioSpeech
+import ClipToolCore
+import ClipToolSpeech
 
-/// MCP server over stdin and stdout. Tool calls edit a project folder and return the same JSON as `smidio`.
+/// MCP server over stdin and stdout. Tool calls edit a project folder and return the same JSON as `clip-tool`.
 @main
-struct SmidioMCP {
+struct ClipToolMCP {
     static func main() async {
         if NativeSpeech.isWorker {
             await NativeSpeech.runWorker()
@@ -14,7 +14,7 @@ struct SmidioMCP {
         do {
             try await server.run()
         } catch {
-            FileHandle.standardError.write(Data("smidio-mcp: \(error.localizedDescription)\n".utf8))
+            FileHandle.standardError.write(Data("clip-tool-mcp: \(error.localizedDescription)\n".utf8))
             exit(1)
         }
     }
@@ -50,7 +50,7 @@ struct MCPServer {
             return envelope(id: id, result: [
                 "protocolVersion": version,
                 "capabilities": ["tools": ["listChanged": false]],
-                "serverInfo": ["name": "smidio", "version": "1.0.0"],
+                "serverInfo": ["name": "clip-tool", "version": "1.0.0"],
             ])
         case "ping":
             return envelope(id: id, result: [:])
@@ -101,7 +101,7 @@ struct MCPServer {
             let text = try await dispatch(name, args)
             return Outcome(text: text, images: [], isError: false)
         } catch {
-            let message = (error as? SmidioError)?.description ?? error.localizedDescription
+            let message = (error as? ClipToolError)?.description ?? error.localizedDescription
             return Outcome(text: JSONResult.failure(message), images: [], isError: true)
         }
     }
@@ -289,7 +289,7 @@ struct MCPServer {
                 output: ProjectStore.displayPath(url, project: project)
             )
         default:
-            throw SmidioError.io("Unknown tool \(name).")
+            throw ClipToolError.io("Unknown tool \(name).")
         }
     }
 
@@ -299,7 +299,7 @@ struct MCPServer {
         [
             tool(
                 "project_create",
-                "Create a Smidio project folder with media/ and one timeline.",
+                "Create a Clip Tool project folder with media/ and one timeline.",
                 [
                     "directory": stringProp("Absolute path of the new project folder."),
                     "preset": stringProp("youtube, shorts, or tiktok. Defaults to youtube."),
@@ -573,7 +573,7 @@ extension MCPServer {
             let byte = stdin.readData(ofLength: 1)
             if byte.isEmpty { return nil }
             header.append(byte)
-            if header.count > 16_384 { throw SmidioError.io("MCP header is too large.") }
+            if header.count > 16_384 { throw ClipToolError.io("MCP header is too large.") }
         }
         let headerText = String(decoding: header, as: UTF8.self)
         let length = try Self.contentLength(in: headerText)
@@ -590,11 +590,11 @@ extension MCPServer {
         guard let lengthLine = headerText.split(separator: "\r\n").first(where: {
             $0.lowercased().hasPrefix("content-length:")
         }) else {
-            throw SmidioError.io("MCP message is missing Content-Length.")
+            throw ClipToolError.io("MCP message is missing Content-Length.")
         }
         let raw = lengthLine.split(separator: ":", maxSplits: 1).last.map { $0.trimmingCharacters(in: .whitespaces) } ?? ""
         guard let length = Int(raw), length >= 0 else {
-            throw SmidioError.io("MCP Content-Length is invalid.")
+            throw ClipToolError.io("MCP Content-Length is invalid.")
         }
         return length
     }
@@ -629,7 +629,7 @@ private func pathURL(_ path: String, directory: Bool) -> URL {
 
 private func requiredString(_ args: [String: Any], _ key: String) throws -> String {
     guard let value = optionalString(args[key]), !value.isEmpty else {
-        throw SmidioError.io("Missing \(key).")
+        throw ClipToolError.io("Missing \(key).")
     }
     return value
 }
@@ -639,7 +639,7 @@ private func optionalString(_ value: Any?) -> String? {
 }
 
 private func requiredDouble(_ args: [String: Any], _ key: String) throws -> Double {
-    guard let value = optionalDouble(args[key]) else { throw SmidioError.io("Missing \(key).") }
+    guard let value = optionalDouble(args[key]) else { throw ClipToolError.io("Missing \(key).") }
     return value
 }
 
@@ -661,13 +661,13 @@ private func optionalDouble(_ value: Any?) -> Double? {
 private func optionalSeconds(_ args: [String: Any], _ key: String) throws -> Double? {
     guard let raw = args[key], !(raw is NSNull) else { return nil }
     guard let value = optionalDouble(raw), value.isFinite else {
-        throw SmidioError.io("\(key) must be a number of seconds.")
+        throw ClipToolError.io("\(key) must be a number of seconds.")
     }
     return value
 }
 
 private func requiredInt(_ args: [String: Any], _ key: String) throws -> Int {
-    guard let value = optionalInt(args[key]) else { throw SmidioError.io("Missing \(key).") }
+    guard let value = optionalInt(args[key]) else { throw ClipToolError.io("Missing \(key).") }
     return value
 }
 
@@ -686,7 +686,7 @@ private func optionalBool(_ value: Any?) -> Bool? {
 private func optionalScope(_ value: Any?) throws -> CutScope? {
     guard let raw = value as? String, !raw.isEmpty else { return nil }
     guard let scope = CutScope(rawValue: raw) else {
-        throw SmidioError.io("scope must be both, picture, or sound.")
+        throw ClipToolError.io("scope must be both, picture, or sound.")
     }
     return scope
 }
@@ -699,14 +699,14 @@ private func optionalInt(_ value: Any?) -> Int? {
 
 private func requiredTrack(_ value: Any?) throws -> Track {
     guard let raw = value as? String, let track = Track(rawValue: raw) else {
-        throw SmidioError.io("track must be video, split, overlay, or audio.")
+        throw ClipToolError.io("track must be video, split, overlay, or audio.")
     }
     return track
 }
 
 private func requiredLayout(_ value: Any?) throws -> FrameLayout {
     guard let raw = value as? String, let layout = FrameLayout(rawValue: raw) else {
-        throw SmidioError.io("layout must be single or split.")
+        throw ClipToolError.io("layout must be single or split.")
     }
     return layout
 }
@@ -714,7 +714,7 @@ private func requiredLayout(_ value: Any?) throws -> FrameLayout {
 private func optionalPreset(_ value: Any?) throws -> Preset? {
     guard let raw = value as? String, !raw.isEmpty else { return nil }
     guard let preset = Preset(rawValue: raw) else {
-        throw SmidioError.io("preset must be youtube, shorts, or tiktok.")
+        throw ClipToolError.io("preset must be youtube, shorts, or tiktok.")
     }
     return preset
 }

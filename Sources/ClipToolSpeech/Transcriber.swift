@@ -1,6 +1,6 @@
 import AVFoundation
 import Foundation
-import SmidioCore
+import ClipToolCore
 import WhisperKit
 
 /// Transcribes a project's speech with WhisperKit and returns words placed on the timeline.
@@ -24,12 +24,12 @@ public enum TranscriptService {
         for target in targets {
             let url = try MediaPaths.resolve(target.media, root: project.root)
             guard FileManager.default.fileExists(atPath: url.path) else {
-                throw SmidioError.mediaNotFound(target.media)
+                throw ClipToolError.mediaNotFound(target.media)
             }
             let kind = try await DiskMediaCatalog(root: project.root).kind(of: target.media)
             switch kind {
             case .image:
-                throw SmidioError.io("\(target.media) is an image and has no speech.")
+                throw ClipToolError.io("\(target.media) is an image and has no speech.")
             case .video(_, let hasAudio) where !hasAudio:
                 silent += 1
                 continue
@@ -49,7 +49,7 @@ public enum TranscriptService {
             parts.append((target, segments))
         }
         if parts.isEmpty, silent == targets.count {
-            throw SmidioError.io("Those clips have no audio to transcribe.")
+            throw ClipToolError.io("Those clips have no audio to transcribe.")
         }
         return Transcripts.assemble(timeline: project.timeline, parts: parts, engine: selected)
     }
@@ -64,7 +64,7 @@ private actor SpeechEngine {
     func transcribe(url: URL, model: String, language: String?) async throws -> [SpokenSegment] {
         let pipe = try await pipeline(model: model)
         let audio = FileManager.default.temporaryDirectory
-            .appendingPathComponent("smidio-speech-\(UUID().uuidString).m4a")
+            .appendingPathComponent("clip-tool-speech-\(UUID().uuidString).m4a")
         defer { try? FileManager.default.removeItem(at: audio) }
         try await AudioExtract.writeM4A(from: url, to: audio)
         let options = DecodingOptions(
@@ -78,10 +78,10 @@ private actor SpeechEngine {
         let results: [TranscriptionResult]
         do {
             results = try await pipe.transcribe(audioPath: audio.path, decodeOptions: options)
-        } catch let error as SmidioError {
+        } catch let error as ClipToolError {
             throw error
         } catch {
-            throw SmidioError.io("Transcription failed: \(error.localizedDescription)")
+            throw ClipToolError.io("Transcription failed: \(error.localizedDescription)")
         }
         let spoken = try segments(from: results)
         let samples = try SpeechSamples.load(from: audio)
@@ -92,11 +92,11 @@ private actor SpeechEngine {
         if let pipe, loadedModel == model { return pipe }
         Logging.updateLogLevel(.none)
         let cache = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("Smidio/WhisperKit", isDirectory: true)
+            .appendingPathComponent("ClipTool/WhisperKit", isDirectory: true)
         do {
             try FileManager.default.createDirectory(at: cache, withIntermediateDirectories: true)
         } catch {
-            throw SmidioError.io("Could not create \(cache.path): \(error.localizedDescription)")
+            throw ClipToolError.io("Could not create \(cache.path): \(error.localizedDescription)")
         }
         let config = WhisperKitConfig(
             model: model,
@@ -111,7 +111,7 @@ private actor SpeechEngine {
         do {
             loaded = try await WhisperKit(config)
         } catch {
-            throw SmidioError.io("Could not load speech model \(model): \(error.localizedDescription)")
+            throw ClipToolError.io("Could not load speech model \(model): \(error.localizedDescription)")
         }
         pipe = loaded
         loadedModel = model
@@ -149,7 +149,7 @@ private actor SpeechEngine {
             }
         }
         if spoken.isEmpty, missingWordTimes {
-            throw SmidioError.io("The speech model did not return word timings. Try a larger model such as small.")
+            throw ClipToolError.io("The speech model did not return word timings. Try a larger model such as small.")
         }
         return spoken
     }

@@ -4,7 +4,7 @@ import ImageIO
 import UniformTypeIdentifiers
 import XCTest
 
-@testable import SmidioCore
+@testable import ClipToolCore
 
 final class SplitScreenTests: XCTestCase {
     /// A three second main clip with a second lane of `split` seconds that begins at `start`.
@@ -165,7 +165,7 @@ final class SplitScreenTests: XCTestCase {
         do {
             _ = try await TimelineEditor.apply(.setSplit(start: .nan, transition: nil), to: &timeline, media: media)
             XCTFail("A start that is not a number should fail.")
-        } catch SmidioError.io {
+        } catch ClipToolError.io {
         }
         XCTAssertEqual(timeline.layout, .split)
     }
@@ -417,7 +417,7 @@ final class SplitScreenExportTests: XCTestCase {
     }
 
     private func makeScratch() throws -> URL {
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("smidio-\(UUID().uuidString)", isDirectory: true)
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("clip-tool-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
         return url
     }
@@ -467,7 +467,7 @@ private struct SplitCatalog: MediaCatalog {
     var items: [String: MediaKind]
 
     func kind(of relativePath: String) async throws -> MediaKind {
-        guard let kind = items[relativePath] else { throw SmidioError.mediaNotFound(relativePath) }
+        guard let kind = items[relativePath] else { throw ClipToolError.mediaNotFound(relativePath) }
         return kind
     }
 }

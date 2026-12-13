@@ -3,8 +3,8 @@ import ImageIO
 import UniformTypeIdentifiers
 import XCTest
 
-@testable import SmidioApp
-@testable import SmidioCore
+@testable import ClipToolApp
+@testable import ClipToolCore
 
 @MainActor
 final class EditorModelTests: XCTestCase {
@@ -63,7 +63,7 @@ final class EditorModelTests: XCTestCase {
         await fixture.model.importFiles([fixture.movie])
         fixture.model.currentTime = 0
         await fixture.model.splitAtPlayhead()
-        XCTAssertEqual(fixture.model.errorMessage, SmidioError.splitNotInsideClip.description)
+        XCTAssertEqual(fixture.model.errorMessage, ClipToolError.splitNotInsideClip.description)
         XCTAssertEqual(fixture.model.project?.timeline.video.count, 1)
 
         fixture.model.errorMessage = nil
@@ -155,7 +155,7 @@ private final class Fixture {
     let image: URL
 
     init() async throws {
-        scratch = FileManager.default.temporaryDirectory.appendingPathComponent("smidio-\(UUID().uuidString)", isDirectory: true)
+        scratch = FileManager.default.temporaryDirectory.appendingPathComponent("clip-tool-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
         movie = scratch.appendingPathComponent("tone.mov")
         image = scratch.appendingPathComponent("slide.png")

@@ -1,8 +1,8 @@
 {
   "mcpServers": {
-    "smidio": {
+    "clip-tool": {
       "command": "swift",
-      "args": ["run", "smidio-mcp"]
+      "args": ["run", "clip-tool-mcp"]
     }
   }
 }

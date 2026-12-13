@@ -1,6 +1,6 @@
 import XCTest
 
-@testable import smidio
+@testable import clip_tool
 
 final class SplitScreenCLITests: XCTestCase {
     func testLayoutTakesAStartAndATransition() throws {

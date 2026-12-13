@@ -1,9 +1,9 @@
 # Commands
 
-`smidio` and `smidio-mcp` call the same operations. The command column is what you type. The tool column is the MCP name. Shared flags are below. Behavior for each edit is in [Editing](editing.md). The JSON they print is in [Project files](project.md).
+`clip-tool` and `clip-tool-mcp` call the same operations. The command column is what you type. The tool column is the MCP name. Shared flags are below. Behavior for each edit is in [Editing](editing.md). The JSON they print is in [Project files](project.md).
 
 ```sh
-smidio <command> --project /path/to/Project
+clip-tool <command> --project /path/to/Project
 ```
 
 `--project` defaults to the current directory. `project create` takes the new folder as an argument and does not use `--project`.
@@ -35,7 +35,7 @@ Every MCP tool takes `project`, the absolute path of the project folder, except 
 | `screenshots` | `screenshots` | Write composed JPEG frames. |
 | `export` | `export` | Render `exports/<preset>.mp4`. |
 
-`clips` with no subcommand lists. `smidio --help` and `smidio <command> --help` print the flags.
+`clips` with no subcommand lists. `clip-tool --help` and `clip-tool <command> --help` print the flags.
 
 ## Flags worth knowing
 
@@ -63,32 +63,32 @@ MCP field types match the flags: strings for paths, names, tracks, and presets, 
 
 ## MCP server
 
-`smidio-mcp` is a stdio server. A message is an ASCII `Content-Length` header, a blank line, and a JSON-RPC body. It answers `initialize`, `ping`, `tools/list`, and `tools/call`. Protocol versions `2024-11-05`, `2025-03-26`, and `2025-06-18` are accepted. The server info name is `smidio`, version `1.0.0`.
+`clip-tool-mcp` is a stdio server. A message is an ASCII `Content-Length` header, a blank line, and a JSON-RPC body. It answers `initialize`, `ping`, `tools/list`, and `tools/call`. Protocol versions `2024-11-05`, `2025-03-26`, and `2025-06-18` are accepted. The server info name is `clip-tool`, version `1.0.0`.
 
-Tool results are a text content item holding the command JSON. `screenshots` appends one `image/jpeg` content item per frame, in the same order as `frames`. A Smidio error comes back as the failure JSON with `isError: true`.
+Tool results are a text content item holding the command JSON. `screenshots` appends one `image/jpeg` content item per frame, in the same order as `frames`. A Clip Tool error comes back as the failure JSON with `isError: true`.
 
 The first native `transcript` call asks for Speech Recognition permission. `engine whisper` downloads a Whisper model on its first call and reuses it for that process.
 
 ## Connecting a client
 
-The app writes the server into the client's config and leaves every other setting alone. The installed name is `smidio`.
+The app writes the server into the client's config and leaves every other setting alone. The installed name is `clip-tool`.
 
 | Client | File | Shape |
 | --- | --- | --- |
-| Claude | `~/Library/Application Support/Claude/claude_desktop_config.json` | `mcpServers.smidio` with `command` and `args` |
-| Cursor | `~/.cursor/mcp.json` | `mcpServers.smidio` |
-| Grok | `~/.grok/config.toml` | `[mcp_servers.smidio]` |
-| ChatGPT | `~/.codex/config.toml` | `[mcp_servers.smidio]` |
+| Claude | `~/Library/Application Support/Claude/claude_desktop_config.json` | `mcpServers.clip-tool` with `command` and `args` |
+| Cursor | `~/.cursor/mcp.json` | `mcpServers.clip-tool` |
+| Grok | `~/.grok/config.toml` | `[mcp_servers.clip-tool]` |
+| ChatGPT | `~/.codex/config.toml` | `[mcp_servers.clip-tool]` |
 
-Opened from the package, the app runs `swift build --product smidio-mcp` and points the config at `.build/debug/smidio-mcp`. A binary named `smidio-mcp` beside the app is used when the package is not found. Restart the client after connecting so it loads the server.
+Opened from the package, the app runs `swift build --product clip-tool-mcp` and points the config at `.build/debug/clip-tool-mcp`. A binary named `clip-tool-mcp` beside the app is used when the package is not found. Restart the client after connecting so it loads the server.
 
 To point a client at a binary yourself:
 
 ```json
 {
   "mcpServers": {
-    "smidio": {
-      "command": "/absolute/path/to/smidio-mcp",
+    "clip-tool": {
+      "command": "/absolute/path/to/clip-tool-mcp",
       "args": []
     }
   }
@@ -98,7 +98,7 @@ To point a client at a binary yourself:
 The TOML form is:
 
 ```toml
-[mcp_servers.smidio]
-command = "/absolute/path/to/smidio-mcp"
+[mcp_servers.clip-tool]
+command = "/absolute/path/to/clip-tool-mcp"
 args = []
 ```

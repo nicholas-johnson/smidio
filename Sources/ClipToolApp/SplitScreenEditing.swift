@@ -1,5 +1,5 @@
 import Foundation
-import SmidioCore
+import ClipToolCore
 
 /// Starting, moving, and timing the split screen from the editor.
 extension EditorModel {

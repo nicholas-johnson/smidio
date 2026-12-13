@@ -6,7 +6,7 @@ import Foundation
 
 enum SolidMovie {
     /// AVAssetWriter calls have to stay on one queue.
-    private static let writerQueue = DispatchQueue(label: "smidio.movie-writer")
+    private static let writerQueue = DispatchQueue(label: "clip-tool.movie-writer")
 
     /// Writes a short solid-color movie. Pass `audio: true` for a silent stereo track of the same length.
     static func write(
@@ -74,7 +74,7 @@ enum SolidMovie {
             sourcePixelBufferAttributes: bufferAttributes
         )
         guard writer.canAdd(videoInput) else {
-            throw SmidioError.exportFailed("Could not add a video track.")
+            throw ClipToolError.exportFailed("Could not add a video track.")
         }
         writer.add(videoInput)
 
@@ -92,35 +92,35 @@ enum SolidMovie {
             let input = AVAssetWriterInput(mediaType: .audio, outputSettings: audioSettings)
             input.expectsMediaDataInRealTime = false
             guard writer.canAdd(input) else {
-                throw SmidioError.exportFailed("Could not add an audio track.")
+                throw ClipToolError.exportFailed("Could not add an audio track.")
             }
             writer.add(input)
             audioInput = input
         }
 
         guard writer.startWriting() else {
-            throw SmidioError.exportFailed(writer.error?.localizedDescription ?? "Could not start writing.")
+            throw ClipToolError.exportFailed(writer.error?.localizedDescription ?? "Could not start writing.")
         }
         writer.startSession(atSourceTime: .zero)
 
         for frame in 0..<frameCount {
             try waitUntilReady(videoInput)
             guard let pixel = pixelBuffer(width: width, height: height, adaptor: adaptor, red: red, green: green, blue: blue) else {
-                throw SmidioError.exportFailed("Could not allocate a frame.")
+                throw ClipToolError.exportFailed("Could not allocate a frame.")
             }
             let time = CMTime(value: CMTimeValue(frame), timescale: CMTimeScale(fps))
             if !adaptor.append(pixel, withPresentationTime: time) {
-                throw SmidioError.exportFailed(writer.error?.localizedDescription ?? "Could not append a frame.")
+                throw ClipToolError.exportFailed(writer.error?.localizedDescription ?? "Could not append a frame.")
             }
         }
         if let audioInput {
             try waitUntilReady(audioInput)
             let sampleCount = AVAudioFrameCount((44_100 * seconds).rounded())
             guard let sample = silenceSampleBuffer(frames: sampleCount, presentation: .zero) else {
-                throw SmidioError.exportFailed("Could not build a silent audio buffer.")
+                throw ClipToolError.exportFailed("Could not build a silent audio buffer.")
             }
             if !audioInput.append(sample) {
-                throw SmidioError.exportFailed(writer.error?.localizedDescription ?? "Could not append audio.")
+                throw ClipToolError.exportFailed(writer.error?.localizedDescription ?? "Could not append audio.")
             }
         }
 
@@ -132,7 +132,7 @@ enum SolidMovie {
         }
         finished.wait()
         if writer.status != .completed {
-            throw SmidioError.exportFailed(writer.error?.localizedDescription ?? "Could not finish the movie.")
+            throw ClipToolError.exportFailed(writer.error?.localizedDescription ?? "Could not finish the movie.")
         }
     }
 
@@ -141,7 +141,7 @@ enum SolidMovie {
         while !input.isReadyForMoreMediaData {
             spins += 1
             if spins > 2000 {
-                throw SmidioError.exportFailed("The encoder stalled.")
+                throw ClipToolError.exportFailed("The encoder stalled.")
             }
             Thread.sleep(forTimeInterval: 0.002)
         }
@@ -265,7 +265,7 @@ enum SolidMovie {
 }
 
 enum PlaceholderMovie {
-    private static let url = FileManager.default.temporaryDirectory.appendingPathComponent("smidio-blank-v3.mov")
+    private static let url = FileManager.default.temporaryDirectory.appendingPathComponent("clip-tool-blank-v3.mov")
 
     static func load() async throws -> (asset: AVURLAsset, video: AVAssetTrack, audio: AVAssetTrack, duration: CMTime) {
         if !FileManager.default.fileExists(atPath: url.path) {
@@ -285,7 +285,7 @@ enum PlaceholderMovie {
         let audioTracks = try await asset.loadTracks(withMediaType: .audio)
         guard let video = videoTracks.first, let audio = audioTracks.first else {
             try? FileManager.default.removeItem(at: url)
-            throw SmidioError.exportFailed("The blank movie is missing tracks.")
+            throw ClipToolError.exportFailed("The blank movie is missing tracks.")
         }
         let duration = try await asset.load(.duration)
         return (asset, video, audio, duration)

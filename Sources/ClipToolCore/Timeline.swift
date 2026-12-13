@@ -438,7 +438,7 @@ public enum TimelineJSON {
     public static func decode(_ data: Data) throws -> Timeline {
         let timeline = try JSONDecoder().decode(Timeline.self, from: data)
         guard timeline.version == 1 else {
-            throw SmidioError.io("Unsupported timeline version \(timeline.version).")
+            throw ClipToolError.io("Unsupported timeline version \(timeline.version).")
         }
         return timeline
     }
@@ -449,7 +449,7 @@ public enum TimelineJSON {
     }
 }
 
-/// The JSON object `smidio` and the MCP tools print after an edit. Failures are `{"ok": false, "error": "..."}`.
+/// The JSON object `clip-tool` and the MCP tools print after an edit. Failures are `{"ok": false, "error": "..."}`.
 public enum JSONResult {
     public static func success(
         project: Project,

@@ -3,8 +3,8 @@ import ImageIO
 import UniformTypeIdentifiers
 import XCTest
 
-@testable import SmidioCore
-@testable import smidio_mcp
+@testable import ClipToolCore
+@testable import clip_tool_mcp
 
 final class MCPServerTests: XCTestCase {
     func testContentLengthIsCaseInsensitive() throws {
@@ -37,7 +37,7 @@ final class MCPServerTests: XCTestCase {
         let result = current?["result"] as? [String: Any]
         XCTAssertEqual(result?["protocolVersion"] as? String, "2025-06-18")
         let info = result?["serverInfo"] as? [String: Any]
-        XCTAssertEqual(info?["name"] as? String, "smidio")
+        XCTAssertEqual(info?["name"] as? String, "clip-tool")
 
         let unknown = await server.response(for: [
             "id": 2,
@@ -65,7 +65,7 @@ final class MCPServerTests: XCTestCase {
     }
 
     func testAToolCallCreatesAProjectAndPlacesAnOverlay() async throws {
-        let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("smidio-\(UUID().uuidString)", isDirectory: true)
+        let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("clip-tool-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: scratch) }
         let directory = scratch.appendingPathComponent("Cut").path

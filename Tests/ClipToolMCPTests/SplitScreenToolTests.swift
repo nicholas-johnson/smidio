@@ -3,12 +3,12 @@ import ImageIO
 import UniformTypeIdentifiers
 import XCTest
 
-@testable import SmidioCore
-@testable import smidio_mcp
+@testable import ClipToolCore
+@testable import clip_tool_mcp
 
 final class SplitScreenToolTests: XCTestCase {
     func testLayoutSetMovesTheSplitAndReportsItsTiming() async throws {
-        let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("smidio-\(UUID().uuidString)", isDirectory: true)
+        let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("clip-tool-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: scratch) }
         let directory = scratch.appendingPathComponent("Cut").path

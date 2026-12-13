@@ -74,7 +74,7 @@ public enum ScreenshotPlan {
         let explicit = requested.isEmpty ? (at.map { [$0] } ?? []) : requested
         if !explicit.isEmpty {
             guard explicit.count <= maxExplicit else {
-                throw SmidioError.io("Ask for at most \(maxExplicit) frames.")
+                throw ClipToolError.io("Ask for at most \(maxExplicit) frames.")
             }
             return try dedupe(explicit.map { Timebase.snap($0, fps: fps) }, window: window, fps: fps)
         }
@@ -92,22 +92,22 @@ public enum ScreenshotPlan {
 
     private static func window(timeline: Timeline, clipID: String?) throws -> (start: Double, end: Double) {
         if let clipID {
-            guard let span = timeline.span(id: clipID) else { throw SmidioError.clipNotFound(clipID) }
+            guard let span = timeline.span(id: clipID) else { throw ClipToolError.clipNotFound(clipID) }
             return (span.start, span.end)
         }
-        guard timeline.duration > 0 else { throw SmidioError.emptyTimeline }
+        guard timeline.duration > 0 else { throw ClipToolError.emptyTimeline }
         return (0, timeline.duration)
     }
 
     private static func dedupe(_ times: [Double], window: (start: Double, end: Double), fps: Int) throws -> [Double] {
         let start = Timebase.frames(window.start, fps: fps)
         let end = Timebase.frames(window.end, fps: fps)
-        guard end > start else { throw SmidioError.timeOutOfRange }
+        guard end > start else { throw ClipToolError.timeOutOfRange }
         var seen: Set<Int> = []
         var result: [Double] = []
         for time in times {
             let frame = Timebase.frames(time, fps: fps)
-            guard frame >= start, frame < end else { throw SmidioError.timeOutOfRange }
+            guard frame >= start, frame < end else { throw ClipToolError.timeOutOfRange }
             if seen.insert(frame).inserted {
                 result.append(Timebase.seconds(frame, fps: fps))
             }
@@ -149,7 +149,7 @@ public enum Screenshots {
         let timeline = project.timeline
         let fps = timeline.preset.fps
         let times = try ScreenshotPlan.times(timeline: timeline, clipID: clipID, at: at, times: times, count: count)
-        guard !times.isEmpty else { throw SmidioError.emptyTimeline }
+        guard !times.isEmpty else { throw ClipToolError.emptyTimeline }
         let build = try await CompositionBuilder.build(project)
         let generator = AVAssetImageGenerator(asset: build.composition)
         generator.videoComposition = build.videoComposition
@@ -168,7 +168,7 @@ public enum Screenshots {
             do {
                 base = try await generator.image(at: cm).image
             } catch {
-                throw SmidioError.io("Could not capture \(Transcripts.timecode(time, fps: fps)): \(error.localizedDescription)")
+                throw ClipToolError.io("Could not capture \(Transcripts.timecode(time, fps: fps)): \(error.localizedDescription)")
             }
             let image = FrameCompositor.compose(base: base, stills: build.stills, at: time)
             let jpeg = try JPEG.encode(image)
@@ -178,7 +178,7 @@ public enum Screenshots {
             do {
                 try jpeg.write(to: url, options: .atomic)
             } catch {
-                throw SmidioError.io("Could not write \(url.path): \(error.localizedDescription)")
+                throw ClipToolError.io("Could not write \(url.path): \(error.localizedDescription)")
             }
             frames.append(
                 ScreenshotFrame(
@@ -238,12 +238,12 @@ enum JPEG {
             1,
             nil
         ) else {
-            throw SmidioError.io("Could not encode a screenshot.")
+            throw ClipToolError.io("Could not encode a screenshot.")
         }
         let properties = [kCGImageDestinationLossyCompressionQuality: 0.8] as CFDictionary
         CGImageDestinationAddImage(destination, image, properties)
         guard CGImageDestinationFinalize(destination) else {
-            throw SmidioError.io("Could not encode a screenshot.")
+            throw ClipToolError.io("Could not encode a screenshot.")
         }
         return data as Data
     }

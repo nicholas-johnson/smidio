@@ -1,7 +1,7 @@
 import Foundation
 import XCTest
 
-@testable import smidio
+@testable import clip_tool
 
 final class CLIParsingTests: XCTestCase {
     func testProjectPathsExpandAndDefaultToTheWorkingDirectory() throws {

@@ -1,4 +1,4 @@
-//! The Smidio site: a Perk app that prerenders to static files.
+//! The Clip Tool site: a Perk app that prerenders to static files.
 
 /// Routes compiled from `src/routes/**/*.perk`.
 pub mod generated {

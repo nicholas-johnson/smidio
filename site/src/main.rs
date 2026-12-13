@@ -26,10 +26,10 @@ async fn main() {
 
 /// `perk.toml` supplies `[build] base`, which `App::build` uses to rewrite
 /// root paths. `serve` still emits them from the site root.
-fn app() -> perk::App<smidio_site::AppState> {
+fn app() -> perk::App<clip_tool_site::AppState> {
     let config = perk::config!().unwrap_or_else(|e| {
         eprintln!("{e}");
         std::process::exit(2);
     });
-    smidio_site::app().configure(&config)
+    clip_tool_site::app().configure(&config)
 }

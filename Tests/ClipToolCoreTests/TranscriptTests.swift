@@ -2,7 +2,7 @@ import AVFoundation
 import CoreGraphics
 import XCTest
 
-@testable import SmidioCore
+@testable import ClipToolCore
 
 final class TranscriptTests: XCTestCase {
     func testQuietAudioKeepsTheRecognizerTimes() {
@@ -219,7 +219,7 @@ final class TranscriptTests: XCTestCase {
     }
 
     func testExtractsAudioAndRejectsASilentPicture() async throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("smidio-\(UUID().uuidString)")
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("clip-tool-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
         let movie = root.appendingPathComponent("clip.mov")
@@ -252,7 +252,7 @@ final class TranscriptTests: XCTestCase {
         do {
             try await AudioExtract.writeM4A(from: silent, to: root.appendingPathComponent("silent.m4a"))
             XCTFail("A picture with no audio track should fail.")
-        } catch let error as SmidioError {
+        } catch let error as ClipToolError {
             XCTAssertTrue(error.description.contains("no audio"))
         }
     }
@@ -289,7 +289,7 @@ final class TranscriptTests: XCTestCase {
     }
 
     func testSpeechResultFileRoundTrip() throws {
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("smidio-speech-result.json")
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("clip-tool-speech-result.json")
         defer { try? FileManager.default.removeItem(at: url) }
         let segments = [
             SpokenSegment(words: [SpokenWord(text: "hello", start: 1, end: 2, confidence: 1)]),
@@ -297,7 +297,7 @@ final class TranscriptTests: XCTestCase {
         try SpeechResultFile.write(segments: segments, to: url)
         let read = try SpeechResultFile.read(from: url)
         XCTAssertEqual(read, segments)
-        try SpeechResultFile.writeFailure("Speech recognition is turned off for Smidio.", to: url)
+        try SpeechResultFile.writeFailure("Speech recognition is turned off for Clip Tool.", to: url)
         XCTAssertThrowsError(try SpeechResultFile.read(from: url)) { error in
             XCTAssertTrue(String(describing: error).contains("turned off"))
         }

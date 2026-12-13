@@ -1,7 +1,7 @@
 import AVFoundation
 import AppKit
 import Foundation
-import SmidioCore
+import ClipToolCore
 
 /// The open project, the player, and the selection. Clip edits go through `ProjectStore` and register undo. The project folder is watched, so a command's save reloads the preview.
 struct SoundSelection: Equatable {
@@ -219,7 +219,7 @@ final class EditorModel {
                     && playhead < Timebase.frames(span.end, fps: fps)
             }
         }).first else {
-            errorMessage = SmidioError.splitNotInsideClip.description
+            errorMessage = ClipToolError.splitNotInsideClip.description
             return
         }
         await perform(.split(id: span.id, at: currentTime), name: "Split")
@@ -548,7 +548,7 @@ final class EditorModel {
     }
 
     private func describe(_ error: Error) -> String {
-        if let error = error as? SmidioError { return error.description }
+        if let error = error as? ClipToolError { return error.description }
         return error.localizedDescription
     }
 }

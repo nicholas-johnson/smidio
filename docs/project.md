@@ -1,6 +1,6 @@
 # Project files
 
-A Smidio project is a folder. `ProjectStore` is the only writer. Paths stored in the timeline are relative to that folder and begin with `media/`.
+A Clip Tool project is a folder. `ProjectStore` is the only writer. Paths stored in the timeline are relative to that folder and begin with `media/`.
 
 ## Layout
 
@@ -106,7 +106,7 @@ An image on a picture track is a still. Its `in` and `out` are a duration on the
 
 ## Command JSON
 
-`smidio` and the MCP tools print one JSON object. Edit commands include the timeline they just saved.
+`clip-tool` and the MCP tools print one JSON object. Edit commands include the timeline they just saved.
 
 ```json
 {

@@ -14,13 +14,13 @@ public enum AudioExtract {
         let asset = AVURLAsset(url: source)
         let tracks = try await asset.loadTracks(withMediaType: .audio)
         guard !tracks.isEmpty else {
-            throw SmidioError.io("\(source.lastPathComponent) has no audio to transcribe.")
+            throw ClipToolError.io("\(source.lastPathComponent) has no audio to transcribe.")
         }
         if FileManager.default.fileExists(atPath: destination.path) {
             try FileManager.default.removeItem(at: destination)
         }
         guard let session = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetAppleM4A) else {
-            throw SmidioError.io("Could not read audio from \(source.lastPathComponent).")
+            throw ClipToolError.io("Could not read audio from \(source.lastPathComponent).")
         }
         if let start, let end, end > start {
             let rangeStart = CMTime(seconds: start, preferredTimescale: 600)
@@ -30,7 +30,7 @@ public enum AudioExtract {
         do {
             try await session.export(to: destination, as: .m4a)
         } catch {
-            throw SmidioError.io(error.localizedDescription)
+            throw ClipToolError.io(error.localizedDescription)
         }
     }
 }

@@ -1,5 +1,5 @@
 import SwiftUI
-import SmidioCore
+import ClipToolCore
 
 /// The lane view: video, split, overlays, and detached audio. Tapping a lane name chooses where the next import lands.
 struct TimelineView: View {

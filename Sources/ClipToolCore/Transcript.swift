@@ -182,7 +182,7 @@ public enum Transcripts {
     /// Files to send to the recognizer. Pass a clip or a media path, not both. With neither, every file that plays sound is included.
     public static func targets(in timeline: Timeline, clipID: String?, media: String?) throws -> [TranscriptTarget] {
         if clipID != nil, media != nil {
-            throw SmidioError.io("Pass a clip or a media file, not both.")
+            throw ClipToolError.io("Pass a clip or a media file, not both.")
         }
         if let clipID {
             if let clip = pictureClip(id: clipID, timeline: timeline) {
@@ -203,9 +203,9 @@ public enum Transcripts {
                 return [TranscriptTarget(media: clip.media, clipID: clipID, sourceOnly: false)]
             }
             if timeline.overlay.contains(where: { $0.id == clipID }) {
-                throw SmidioError.io("Clip \(clipID) is an overlay image and has no speech.")
+                throw ClipToolError.io("Clip \(clipID) is an overlay image and has no speech.")
             }
-            throw SmidioError.clipNotFound(clipID)
+            throw ClipToolError.clipNotFound(clipID)
         }
         if let media {
             let path = try MediaPaths.normalize(media)
@@ -217,7 +217,7 @@ public enum Transcripts {
             seen.append(clip.media)
         }
         if seen.isEmpty {
-            throw SmidioError.io("The timeline has no speech to transcribe.")
+            throw ClipToolError.io("The timeline has no speech to transcribe.")
         }
         return seen.map { TranscriptTarget(media: $0, clipID: nil, sourceOnly: false) }
     }

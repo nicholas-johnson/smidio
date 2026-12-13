@@ -117,10 +117,10 @@ public enum TimelineEditor {
                 return ApplyResult(createdIDs: [clip.id])
             case .overlay:
                 if case .audio = kind {
-                    throw SmidioError.io("\(relative) is sound. Add it on the audio track.")
+                    throw ClipToolError.io("\(relative) is sound. Add it on the audio track.")
                 }
                 guard case .image(let width, let height) = kind else {
-                    throw SmidioError.imagesOnlyOnOverlay(relative)
+                    throw ClipToolError.imagesOnlyOnOverlay(relative)
                 }
                 let clipDuration = try positiveDuration(duration ?? 5, fps: fps)
                 let clipStart = Timebase.snap(max(0, start ?? 0), fps: fps)
@@ -192,12 +192,12 @@ public enum TimelineEditor {
             }
             if let index = timeline.overlay.firstIndex(where: { $0.id == id }) {
                 guard let duration else {
-                    throw SmidioError.io("Overlay trim needs a duration.")
+                    throw ClipToolError.io("Overlay trim needs a duration.")
                 }
                 timeline.overlay[index].duration = try positiveDuration(duration, fps: fps)
                 return ApplyResult()
             }
-            throw SmidioError.clipNotFound(id)
+            throw ClipToolError.clipNotFound(id)
 
         case let .shift(id, start, duration, targetLane):
             if let index = timeline.audio.firstIndex(where: { $0.id == id }) {
@@ -217,9 +217,9 @@ public enum TimelineEditor {
             }
             guard let index = timeline.overlay.firstIndex(where: { $0.id == id }) else {
                 if lane(of: id, in: timeline) != nil {
-                    throw SmidioError.io("Clip \(id) stays with the picture. Detach its audio to move the sound.")
+                    throw ClipToolError.io("Clip \(id) stays with the picture. Detach its audio to move the sound.")
                 }
-                throw SmidioError.clipNotFound(id)
+                throw ClipToolError.clipNotFound(id)
             }
             timeline.overlay[index].start = Timebase.snap(max(0, start), fps: fps)
             if let duration {
@@ -227,7 +227,7 @@ public enum TimelineEditor {
             }
             if let targetLane {
                 guard targetLane >= 0, targetLane < timeline.overlayLanes else {
-                    throw SmidioError.io("No overlay track \(targetLane).")
+                    throw ClipToolError.io("No overlay track \(targetLane).")
                 }
                 timeline.overlay[index].lane = targetLane
             }
@@ -236,9 +236,9 @@ public enum TimelineEditor {
         case let .place(id, x, y, width, height):
             guard let index = timeline.overlay.firstIndex(where: { $0.id == id }) else {
                 if lane(of: id, in: timeline) != nil || timeline.audio.contains(where: { $0.id == id }) {
-                    throw SmidioError.notOverlayClip(id)
+                    throw ClipToolError.notOverlayClip(id)
                 }
-                throw SmidioError.clipNotFound(id)
+                throw ClipToolError.clipNotFound(id)
             }
             let rect = Geometry.clamp(x: x, y: y, width: width, height: height)
             timeline.overlay[index].x = rect.x
@@ -250,9 +250,9 @@ public enum TimelineEditor {
         case let .reorder(id, index):
             guard let located = lane(of: id, in: timeline) else {
                 if timeline.overlay.contains(where: { $0.id == id }) || timeline.audio.contains(where: { $0.id == id }) {
-                    throw SmidioError.notVideoTrackClip(id)
+                    throw ClipToolError.notVideoTrackClip(id)
                 }
-                throw SmidioError.clipNotFound(id)
+                throw ClipToolError.clipNotFound(id)
             }
             var clips = laneClips(located.track, in: timeline)
             let clip = clips.remove(at: located.index)
@@ -264,16 +264,16 @@ public enum TimelineEditor {
         case let .split(id, at):
             guard let located = lane(of: id, in: timeline) else {
                 if timeline.overlay.contains(where: { $0.id == id }) || timeline.audio.contains(where: { $0.id == id }) {
-                    throw SmidioError.notVideoTrackClip(id)
+                    throw ClipToolError.notVideoTrackClip(id)
                 }
-                throw SmidioError.clipNotFound(id)
+                throw ClipToolError.clipNotFound(id)
             }
             let span = timeline.span(id: id)
-            guard let span else { throw SmidioError.clipNotFound(id) }
+            guard let span else { throw ClipToolError.clipNotFound(id) }
             let cut = Timebase.frames(at, fps: fps)
             let start = Timebase.frames(span.start, fps: fps)
             let end = Timebase.frames(span.end, fps: fps)
-            guard cut > start, cut < end else { throw SmidioError.splitNotInsideClip }
+            guard cut > start, cut < end else { throw ClipToolError.splitNotInsideClip }
             let clip = clip(at: located, in: timeline)
             let sourceCutFrame = Timebase.frames(clip.sourceIn, fps: fps) + (cut - start)
             let left = VideoClip(
@@ -313,24 +313,24 @@ public enum TimelineEditor {
                 timeline.audio.remove(at: index)
                 return ApplyResult()
             }
-            throw SmidioError.clipNotFound(id)
+            throw ClipToolError.clipNotFound(id)
 
         case .addOverlayLane:
             guard timeline.overlayLanes < Timeline.maxOverlayLanes else {
-                throw SmidioError.io("A timeline can have \(Timeline.maxOverlayLanes) overlay tracks.")
+                throw ClipToolError.io("A timeline can have \(Timeline.maxOverlayLanes) overlay tracks.")
             }
             timeline.overlayLanes += 1
             return ApplyResult()
 
         case let .removeOverlayLane(lane):
             guard timeline.overlayLanes > 1 else {
-                throw SmidioError.io("The timeline keeps one overlay track.")
+                throw ClipToolError.io("The timeline keeps one overlay track.")
             }
             guard lane >= 0, lane < timeline.overlayLanes else {
-                throw SmidioError.io("No overlay track \(lane).")
+                throw ClipToolError.io("No overlay track \(lane).")
             }
             if timeline.overlay.contains(where: { $0.lane == lane }) {
-                throw SmidioError.io("Move or delete the clips on this overlay before removing it.")
+                throw ClipToolError.io("Move or delete the clips on this overlay before removing it.")
             }
             timeline.overlayLanes -= 1
             for index in timeline.overlay.indices where timeline.overlay[index].lane > lane {
@@ -345,11 +345,11 @@ public enum TimelineEditor {
 
         case let .setSound(id, muted, gain, slip):
             guard muted != nil || gain != nil || slip != nil else {
-                throw SmidioError.io("Set muted, gain, or slip.")
+                throw ClipToolError.io("Set muted, gain, or slip.")
             }
             if var clip = foundAudio(id, in: timeline) {
                 if slip != nil {
-                    throw SmidioError.io("Clip \(id) is on the audio lane. Move it to shift the sound.")
+                    throw ClipToolError.io("Clip \(id) is on the audio lane. Move it to shift the sound.")
                 }
                 if let muted { clip.sound.muted = muted }
                 if let gain { clip.sound.gain = clampGain(gain) }
@@ -358,15 +358,15 @@ public enum TimelineEditor {
             }
             guard let located = lane(of: id, in: timeline) else {
                 if timeline.overlay.contains(where: { $0.id == id }) {
-                    throw SmidioError.io("Clip \(id) is an image and has no sound.")
+                    throw ClipToolError.io("Clip \(id) is an image and has no sound.")
                 }
-                throw SmidioError.clipNotFound(id)
+                throw ClipToolError.clipNotFound(id)
             }
             var clip = clip(at: located, in: timeline)
             if MediaPaths.isImageExtension(URL(fileURLWithPath: clip.media)) {
-                throw SmidioError.noAudio(id)
+                throw ClipToolError.noAudio(id)
             }
-            guard clip.attached else { throw SmidioError.audioAlreadyDetached(id) }
+            guard clip.attached else { throw ClipToolError.audioAlreadyDetached(id) }
             if let muted { clip.sound.muted = muted }
             if let gain { clip.sound.gain = clampGain(gain) }
             if let slip { clip.sound.slip = clampSlip(slip, clip: clip, fps: fps) }
@@ -376,7 +376,7 @@ public enum TimelineEditor {
         case let .cut(from, to, scope):
             let cutStart = Timebase.frames(from, fps: fps)
             let cutEnd = Timebase.frames(to, fps: fps)
-            guard cutEnd > cutStart else { throw SmidioError.timeOutOfRange }
+            guard cutEnd > cutStart else { throw ClipToolError.timeOutOfRange }
             var ids = allIDs(timeline)
             var created: [String] = []
             var changed = false
@@ -396,7 +396,7 @@ public enum TimelineEditor {
             if scope == .both || scope == .sound {
                 changed = cutAudio(from: cutStart, to: cutEnd, ripple: scope == .both, timeline: &timeline, fps: fps, ids: &ids, created: &created) || changed
             }
-            guard changed else { throw SmidioError.io("Nothing plays in that range.") }
+            guard changed else { throw ClipToolError.io("Nothing plays in that range.") }
             return ApplyResult(createdIDs: created)
 
         case let .setPreset(preset):
@@ -410,12 +410,12 @@ public enum TimelineEditor {
 
         case let .setSplit(start, transition):
             if let start {
-                guard start.isFinite else { throw SmidioError.io("The split start must be a time in seconds.") }
+                guard start.isFinite else { throw ClipToolError.io("The split start must be a time in seconds.") }
                 timeline.splitStart = Timebase.snap(max(0, start), fps: fps)
             }
             if let transition {
                 guard transition.isFinite else {
-                    throw SmidioError.io("The split transition must be a length in seconds.")
+                    throw ClipToolError.io("The split transition must be a length in seconds.")
                 }
                 timeline.splitTransition = Timebase.snap(
                     min(max(0, transition), Timeline.maxSplitTransition),
@@ -434,10 +434,10 @@ public enum TimelineEditor {
     ) throws -> Int {
         if let requested {
             guard requested >= 0 else {
-                throw SmidioError.io("Overlay lane must be 0 or greater.")
+                throw ClipToolError.io("Overlay lane must be 0 or greater.")
             }
             guard requested < Timeline.maxOverlayLanes else {
-                throw SmidioError.io("A timeline can have \(Timeline.maxOverlayLanes) overlay tracks.")
+                throw ClipToolError.io("A timeline can have \(Timeline.maxOverlayLanes) overlay tracks.")
             }
             return requested
         }
@@ -503,7 +503,7 @@ public enum TimelineEditor {
         let limit: Double?
         switch kind {
         case .audio:
-            throw SmidioError.io("\(media) is sound. Add it on the audio track.")
+            throw ClipToolError.io("\(media) is sound. Add it on the audio track.")
         case .video(let mediaDuration, _):
             limit = usableMediaDuration(mediaDuration, fps: fps)
             if let sourceOut {
@@ -546,12 +546,12 @@ public enum TimelineEditor {
         let inFrame = Timebase.frames(clip.sourceIn, fps: fps)
         var outFrame = Timebase.frames(clip.sourceOut, fps: fps)
         if outFrame <= inFrame {
-            throw SmidioError.timeOutOfRange
+            throw ClipToolError.timeOutOfRange
         }
         if let limit {
             let limitFrame = Timebase.frames(limit, fps: fps)
             if outFrame > limitFrame { outFrame = limitFrame }
-            if outFrame <= inFrame { throw SmidioError.timeOutOfRange }
+            if outFrame <= inFrame { throw ClipToolError.timeOutOfRange }
         }
         clip.sourceIn = Timebase.seconds(inFrame, fps: fps)
         clip.sourceOut = Timebase.seconds(outFrame, fps: fps)
@@ -565,7 +565,7 @@ public enum TimelineEditor {
 
     private static func positiveDuration(_ duration: Double, fps: Int) throws -> Double {
         let snapped = Timebase.snap(duration, fps: fps)
-        guard Timebase.frames(snapped, fps: fps) >= 1 else { throw SmidioError.timeOutOfRange }
+        guard Timebase.frames(snapped, fps: fps) >= 1 else { throw ClipToolError.timeOutOfRange }
         return snapped
     }
 
@@ -618,10 +618,10 @@ public enum TimelineEditor {
         case .audio(let seconds):
             limit = usableMediaDuration(seconds, fps: fps)
         case .video(let seconds, let hasAudio):
-            guard hasAudio else { throw SmidioError.io("\(media) has no audio.") }
+            guard hasAudio else { throw ClipToolError.io("\(media) has no audio.") }
             limit = usableMediaDuration(seconds, fps: fps)
         case .image:
-            throw SmidioError.io("\(media) has no audio.")
+            throw ClipToolError.io("\(media) has no audio.")
         }
         let inn = Timebase.snap(max(0, sourceIn ?? 0), fps: fps)
         let out: Double
@@ -651,20 +651,20 @@ public enum TimelineEditor {
     ) async throws -> String {
         guard let located = lane(of: id, in: timeline) else {
             if timeline.overlay.contains(where: { $0.id == id }) || timeline.audio.contains(where: { $0.id == id }) {
-                throw SmidioError.notVideoTrackClip(id)
+                throw ClipToolError.notVideoTrackClip(id)
             }
-            throw SmidioError.clipNotFound(id)
+            throw ClipToolError.clipNotFound(id)
         }
         var clip = clip(at: located, in: timeline)
-        guard clip.attached else { throw SmidioError.audioAlreadyDetached(id) }
+        guard clip.attached else { throw ClipToolError.audioAlreadyDetached(id) }
         let kind = try await media.kind(of: clip.media)
         switch kind {
         case .image, .audio:
-            throw SmidioError.noAudio(id)
+            throw ClipToolError.noAudio(id)
         case .video(_, let hasAudio):
-            guard hasAudio else { throw SmidioError.noAudio(id) }
+            guard hasAudio else { throw ClipToolError.noAudio(id) }
         }
-        guard let span = timeline.span(id: id) else { throw SmidioError.clipNotFound(id) }
+        guard let span = timeline.span(id: id) else { throw ClipToolError.clipNotFound(id) }
         let fps = timeline.preset.fps
         let baked = bakedSound(clip: clip, spanStart: span.start, fps: fps)
         let audioID = nextID(prefix: "a", existing: ids)

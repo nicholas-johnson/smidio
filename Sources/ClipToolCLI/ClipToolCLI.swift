@@ -1,7 +1,7 @@
 import ArgumentParser
 import Foundation
-import SmidioCore
-import SmidioSpeech
+import ClipToolCore
+import ClipToolSpeech
 
 extension Preset: ExpressibleByArgument {}
 extension Track: ExpressibleByArgument {}
@@ -9,21 +9,21 @@ extension FrameLayout: ExpressibleByArgument {}
 extension CutScope: ExpressibleByArgument {}
 
 @main
-struct SmidioMain {
+struct ClipToolMain {
     static func main() async {
         if NativeSpeech.isWorker {
             await NativeSpeech.runWorker()
             return
         }
-        await SmidioCLI.main()
+        await ClipToolCLI.main()
     }
 }
 
-/// Edits a Smidio folder project. Every command prints JSON. A failure prints `{"ok": false, "error": "..."}` and exits 1.
-struct SmidioCLI: AsyncParsableCommand {
+/// Edits a Clip Tool folder project. Every command prints JSON. A failure prints `{"ok": false, "error": "..."}` and exits 1.
+struct ClipToolCLI: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
-        commandName: "smidio",
-        abstract: "Edit a Smidio folder project.",
+        commandName: "clip-tool",
+        abstract: "Edit a Clip Tool folder project.",
         subcommands: [
             ProjectCommand.self,
             TimelinesCommand.self,
@@ -295,7 +295,7 @@ struct ClipsCommand: AsyncParsableCommand {
         func run() async throws {
             await runCommand {
                 if mute, unmute {
-                    throw SmidioError.io("Pass mute or unmute.")
+                    throw ClipToolError.io("Pass mute or unmute.")
                 }
                 let muted: Bool? = mute ? true : (unmute ? false : nil)
                 var project = try ProjectStore.open(at: options.url())
@@ -584,7 +584,7 @@ private func runCommand(_ body: () async throws -> String) async {
         let text = try await body()
         FileHandle.standardOutput.write(Data(text.utf8))
     } catch {
-        let message = (error as? SmidioError)?.description ?? error.localizedDescription
+        let message = (error as? ClipToolError)?.description ?? error.localizedDescription
         FileHandle.standardOutput.write(Data(JSONResult.failure(message).utf8))
         exit(1)
     }

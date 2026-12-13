@@ -1,7 +1,7 @@
 import Foundation
-import SmidioCore
+import ClipToolCore
 
-/// Builds `smidio-mcp` from the package when the app is opened from it, then asks `ClientConnect` to write the client's config.
+/// Builds `clip-tool-mcp` from the package when the app is opened from it, then asks `ClientConnect` to write the client's config.
 enum MCPConnector {
     static func connect(_ client: AssistantClient) async throws -> URL {
         let launch = try await resolveLaunch()
@@ -20,29 +20,29 @@ enum MCPConnector {
     private static func resolveLaunch() async throws -> MCPLaunch {
         if let root = packageRoot(), let swift = findSwift() {
             try await buildServer(swift: swift, root: root)
-            let binary = root.appendingPathComponent(".build/debug/smidio-mcp")
+            let binary = root.appendingPathComponent(".build/debug/clip-tool-mcp")
             if FileManager.default.isExecutableFile(atPath: binary.path) {
                 return MCPLaunch(command: binary.path, args: [])
             }
             return MCPLaunch(
                 command: swift.path,
-                args: ["run", "--package-path", root.path, "smidio-mcp"]
+                args: ["run", "--package-path", root.path, "clip-tool-mcp"]
             )
         }
         if let sibling = siblingBinary() {
             return MCPLaunch(command: sibling.path, args: [])
         }
-        throw SmidioError.io("Smidio can't find the project that builds its assistant connection. Open the app from the Smidio folder.")
+        throw ClipToolError.io("Clip Tool can't find the project that builds its assistant connection. Open the app from the Clip Tool folder.")
     }
 
     private static func buildServer(swift: URL, root: URL) async throws {
-        let logURL = FileManager.default.temporaryDirectory.appendingPathComponent("smidio-mcp-build-\(UUID().uuidString).log")
+        let logURL = FileManager.default.temporaryDirectory.appendingPathComponent("clip-tool-mcp-build-\(UUID().uuidString).log")
         FileManager.default.createFile(atPath: logURL.path, contents: nil)
         defer { try? FileManager.default.removeItem(at: logURL) }
         let handle = try FileHandle(forWritingTo: logURL)
         let process = Process()
         process.executableURL = swift
-        process.arguments = ["build", "--package-path", root.path, "--product", "smidio-mcp"]
+        process.arguments = ["build", "--package-path", root.path, "--product", "clip-tool-mcp"]
         process.currentDirectoryURL = root
         process.standardOutput = handle
         process.standardError = handle
@@ -61,14 +61,14 @@ enum MCPConnector {
             let log = (try? String(contentsOf: logURL, encoding: .utf8)) ?? ""
             let tail = log.split(whereSeparator: \.isNewline).suffix(4).joined(separator: " ")
             let detail = tail.isEmpty ? "The build failed." : String(tail)
-            throw SmidioError.io("The assistant connection didn't build. \(detail)")
+            throw ClipToolError.io("The assistant connection didn't build. \(detail)")
         }
     }
 
     private static func siblingBinary() -> URL? {
         let candidates = [
-            Bundle.main.executableURL?.deletingLastPathComponent().appendingPathComponent("smidio-mcp"),
-            CommandLine.arguments.first.map { URL(fileURLWithPath: $0).deletingLastPathComponent().appendingPathComponent("smidio-mcp") },
+            Bundle.main.executableURL?.deletingLastPathComponent().appendingPathComponent("clip-tool-mcp"),
+            CommandLine.arguments.first.map { URL(fileURLWithPath: $0).deletingLastPathComponent().appendingPathComponent("clip-tool-mcp") },
         ]
         for case let url? in candidates where FileManager.default.isExecutableFile(atPath: url.path) {
             return url

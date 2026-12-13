@@ -1,6 +1,6 @@
-# Smidio
+# Clip Tool
 
-Smidio edits video as a folder. The Mac app, the `smidio` command, and the `smidio-mcp` server all read and write that folder through one library, `SmidioCore`. An assistant and the app can edit the same project at the same time: the app reloads when the folder changes.
+Clip Tool edits video as a folder. The Mac app, the `clip-tool` command, and the `clip-tool-mcp` server all read and write that folder through one library, `ClipToolCore`. An assistant and the app can edit the same project at the same time: the app reloads when the folder changes.
 
 A project holds one or more timelines. Each timeline is a JSON file. Media stays in `media/` and is referenced by a path such as `media/clip.mp4`. Times in JSON are seconds. Edits snap to the preset's frame grid, which is 30 fps.
 
@@ -11,21 +11,21 @@ macOS 15 and Swift 6.
 ```sh
 swift build
 swift test
-swift run SmidioApp
-swift run smidio --help
+swift run ClipToolApp
+swift run clip-tool --help
 ```
 
-`swift run smidio-mcp` speaks [MCP](https://modelcontextprotocol.io) on stdin and stdout. The app can install that server into Claude, Grok, ChatGPT, and Cursor. See [Commands](docs/commands.md).
+`swift run clip-tool-mcp` speaks [MCP](https://modelcontextprotocol.io) on stdin and stdout. The app can install that server into Claude, Grok, ChatGPT, and Cursor. See [Commands](docs/commands.md).
 
 ## Programs
 
 | Program | Target | What it does |
 | --- | --- | --- |
-| `SmidioApp` | `SmidioApp` | Preview, timeline, import, split, detach, export, and connect an assistant. |
-| `smidio` | `smidio` | The same edits from the shell. Every command prints JSON. |
-| `smidio-mcp` | `smidio-mcp` | The same edits as MCP tools. |
-| — | `SmidioCore` | Project files, the timeline, edits, geometry, composition, export, and screenshots. |
-| — | `SmidioSpeech` | Whisper transcription. The app does not link this target. |
+| `ClipToolApp` | `ClipToolApp` | Preview, timeline, import, split, detach, export, and connect an assistant. |
+| `clip-tool` | `clip-tool` | The same edits from the shell. Every command prints JSON. |
+| `clip-tool-mcp` | `clip-tool-mcp` | The same edits as MCP tools. |
+| — | `ClipToolCore` | Project files, the timeline, edits, geometry, composition, export, and screenshots. |
+| — | `ClipToolSpeech` | Whisper transcription. The app does not link this target. |
 
 ## A project
 
@@ -39,7 +39,7 @@ My Cut/
   screenshots/
 ```
 
-`project.json` names the timelines and which one is active. Each timeline file is the cut. `smidio project create ./MyCut` makes this layout. Opening a folder that only has the older `timeline.json` still works; the next save writes `project.json` and removes that file.
+`project.json` names the timelines and which one is active. Each timeline file is the cut. `clip-tool project create ./MyCut` makes this layout. Opening a folder that only has the older `timeline.json` still works; the next save writes `project.json` and removes that file.
 
 The on-disk fields are in [Project files](docs/project.md).
 
@@ -58,7 +58,7 @@ The edit rules, including which times to pass where, are in [Editing](docs/editi
 
 ## Commands
 
-`smidio` and `smidio-mcp` expose the same operations. Pass `--project` (or the MCP `project` argument) as the project folder. It defaults to the current directory for the command-line tool.
+`clip-tool` and `clip-tool-mcp` expose the same operations. Pass `--project` (or the MCP `project` argument) as the project folder. It defaults to the current directory for the command-line tool.
 
 A successful command prints JSON with `"ok": true`, the active timeline, every timeline summary, and `spans` (each clip's start and end on the timeline). A failure prints `{"ok": false, "error": "..."}` and the command exits 1. The MCP server returns that same text and sets `isError`.
 
@@ -72,7 +72,7 @@ The full command and tool list is in [Commands](docs/commands.md).
 
 ## The app
 
-`SmidioApp` opens or creates a project, previews it, and writes the same files the commands do.
+`ClipToolApp` opens or creates a project, previews it, and writes the same files the commands do.
 
 - Import copies files into `media/` and places them. Video goes on the video track, or the split pane when that pane is the destination. An image becomes a five-second picture clip when that lane is empty, and an overlay otherwise.
 - Split (`S`) cuts the clip under the playhead. Detach Audio (`D`) pulls the selected clip's sound onto the audio lane. Delete removes the selection.
@@ -81,4 +81,4 @@ The full command and tool list is in [Commands](docs/commands.md).
 - Undo covers clip edits. Switching timelines clears the undo stack.
 - The window watches `project.json` and `timelines/`. An assistant's save shows up in the preview.
 
-Connect, on the welcome window, builds `smidio-mcp` when the app is opened from the package and writes the client's config. Other settings in that file stay in place. The server name is `smidio`.
+Connect, on the welcome window, builds `clip-tool-mcp` when the app is opened from the package and writes the client's config. Other settings in that file stay in place. The server name is `clip-tool`.

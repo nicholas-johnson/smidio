@@ -1,7 +1,7 @@
 import Foundation
 
 /// A failure the app, the command, and the MCP server show as text. `description` is the message a person reads.
-public enum SmidioError: Error, Equatable, CustomStringConvertible {
+public enum ClipToolError: Error, Equatable, CustomStringConvertible {
     case notAProject(String)
     case projectExists(String)
     case clipNotFound(String)
@@ -22,7 +22,7 @@ public enum SmidioError: Error, Equatable, CustomStringConvertible {
     public var description: String {
         switch self {
         case .notAProject(let path):
-            "No Smidio project at \(path). Expected project.json or timeline.json."
+            "No Clip Tool project at \(path). Expected project.json or timeline.json."
         case .projectExists(let path):
             "A project already exists at \(path)."
         case .clipNotFound(let id):
@@ -57,6 +57,6 @@ public enum SmidioError: Error, Equatable, CustomStringConvertible {
     }
 }
 
-extension SmidioError: LocalizedError {
+extension ClipToolError: LocalizedError {
     public var errorDescription: String? { description }
 }

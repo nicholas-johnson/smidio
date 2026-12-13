@@ -3,11 +3,11 @@ import AVKit
 import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
-import SmidioCore
+import ClipToolCore
 
-/// Mac editor for a Smidio folder. It previews the active timeline and writes the same files as `smidio`.
+/// Mac editor for a Clip Tool folder. It previews the active timeline and writes the same files as `clip-tool`.
 @main
-struct SmidioApp: App {
+struct ClipToolApp: App {
     @State private var model = EditorModel()
 
     init() {
@@ -85,9 +85,9 @@ struct WelcomeView: View {
 
     var body: some View {
         VStack(spacing: 18) {
-            Text("Smidio")
+            Text("Clip Tool")
                 .font(.system(size: 42, weight: .semibold))
-            Text("Create or open a project to get started. Projects are folders containing clips. Attach Smidio to your agent for fully agentic video editing.")
+            Text("Create or open a project to get started. Projects are folders containing clips. Attach Clip Tool to your agent for fully agentic video editing.")
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 460)
@@ -177,7 +177,7 @@ struct WelcomeView: View {
             .fixedSize()
             .disabled(connecting)
         }
-        .help("Add Smidio so an assistant can edit a project.")
+        .help("Add Clip Tool so an assistant can edit a project.")
     }
 
     private func connectItem(_ client: AssistantClient, title: String) -> some View {
@@ -200,9 +200,9 @@ struct WelcomeView: View {
         do {
             _ = try await MCPConnector.connect(client)
             installed = MCPConnector.installedClients()
-            connectNote = "Smidio is connected to \(client.title). Quit \(client.title) and open it again."
+            connectNote = "Clip Tool is connected to \(client.title). Quit \(client.title) and open it again."
         } catch {
-            connectNote = (error as? SmidioError)?.description ?? error.localizedDescription
+            connectNote = (error as? ClipToolError)?.description ?? error.localizedDescription
         }
     }
 }
@@ -237,7 +237,7 @@ struct EditorView: View {
         .background(editorBackground)
         .navigationTitle(windowTitle)
         .onAppear { model.undoManager = undoManager }
-        .alert("Smidio", isPresented: errorPresented) {
+        .alert("Clip Tool", isPresented: errorPresented) {
             Button("OK", role: .cancel) { model.errorMessage = nil }
         } message: {
             Text(model.errorMessage ?? "")
@@ -281,7 +281,7 @@ struct EditorView: View {
     }
 
     private var windowTitle: String {
-        let folder = model.project?.root.lastPathComponent ?? "Smidio"
+        let folder = model.project?.root.lastPathComponent ?? "Clip Tool"
         let name = model.project?.timeline.name ?? ""
         if name.isEmpty { return folder }
         return "\(folder) — \(name)"

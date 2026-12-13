@@ -1,6 +1,6 @@
 <head>
-  <title template="%s · Smidio">Smidio</title>
-  <meta name="description" content="Smidio is a Mac video editor. The project is a folder you can cut in the app, from the terminal, or with an agent.">
+  <title template="%s · Clip Tool">Clip Tool</title>
+  <meta name="description" content="Clip Tool is a Mac video editor. The project is a folder you can cut in the app, from the terminal, or with an agent.">
   <meta name="theme-color" content="#14120e">
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 </head>
@@ -8,7 +8,7 @@
 <header class="top">
   <a class="mark" href="/">
     <span class="lamp" aria-hidden="true"></span>
-    Smidio
+    Clip Tool
   </a>
   <nav>
     <a href="/guide">Guide</a>
@@ -21,7 +21,7 @@
 </main>
 
 <footer class="foot">
-  <p>Smidio runs on macOS 15. The project on disk is the whole edit.</p>
+  <p>Clip Tool runs on macOS 15. The project on disk is the whole edit.</p>
 </footer>
 
 <style global>

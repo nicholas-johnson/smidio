@@ -75,7 +75,7 @@ public enum CompositionBuilder {
         }
         for clip in timeline.audio where loaded[clip.media] == nil && sounds[clip.media] == nil {
             if MediaPaths.isImageExtension(URL(fileURLWithPath: clip.media)) {
-                throw SmidioError.noAudio(clip.id)
+                throw ClipToolError.noAudio(clip.id)
             }
             let url = try MediaPaths.resolve(clip.media, root: project.root)
             let source = try await loadAudioSource(url)
@@ -109,14 +109,14 @@ public enum CompositionBuilder {
 
         let covered = paneFrames.max() ?? 0
         let totalFrames = max(covered, overlayFrames, audioEndFrame(timeline.audio, fps: fps))
-        guard totalFrames > 0 else { throw SmidioError.emptyTimeline }
+        guard totalFrames > 0 else { throw ClipToolError.emptyTimeline }
         // Black wherever no picture lane plays: before a late split lane, or under an overlay or sound that runs on.
         let gaps = uncovered(slices, total: totalFrames)
         if !gaps.isEmpty {
             if blank == nil {
                 blank = try await PlaceholderMovie.load()
             }
-            guard let blank else { throw SmidioError.io("Missing blank media for the timeline.") }
+            guard let blank else { throw ClipToolError.io("Missing blank media for the timeline.") }
             try fill(gaps, fps: fps, composition: composition, blank: blank, slices: &slices)
         }
 
@@ -224,7 +224,7 @@ public enum CompositionBuilder {
             withMediaType: .video,
             preferredTrackID: kCMPersistentTrackID_Invalid
         ) else {
-            throw SmidioError.io("Could not create a video track.")
+            throw ClipToolError.io("Could not create a video track.")
         }
         var compositionAudio: AVMutableCompositionTrack?
         if paneNeedsAudio {
@@ -239,7 +239,7 @@ public enum CompositionBuilder {
                 if blank == nil { blank = try await PlaceholderMovie.load() }
             }
             if placement.isImage {
-                guard let blank else { throw SmidioError.io("Missing blank media for a still.") }
+                guard let blank else { throw ClipToolError.io("Missing blank media for a still.") }
                 try insertBlank(
                     at: placement.startFrame,
                     length: placement.length,
@@ -280,7 +280,7 @@ public enum CompositionBuilder {
                 )
             } else {
                 guard let source = loaded[placement.clip.media] else {
-                    throw SmidioError.mediaNotFound(placement.clip.media)
+                    throw ClipToolError.mediaNotFound(placement.clip.media)
                 }
                 let at = cm(placement.startFrame, fps: fps)
                 let wanted = cm(placement.length, fps: fps)
@@ -291,12 +291,12 @@ public enum CompositionBuilder {
                 )
                 let sourceRange = trackRange.intersection(requested)
                 guard sourceRange.isValid, sourceRange.duration.seconds > 0 else {
-                    throw SmidioError.io("Could not place \(placement.clip.media): it has no samples in that range.")
+                    throw ClipToolError.io("Could not place \(placement.clip.media): it has no samples in that range.")
                 }
                 do {
                     try compositionVideo.insertTimeRange(sourceRange, of: source.videoTrack, at: at)
                 } catch {
-                    throw SmidioError.io("Could not place \(placement.clip.media): \((error as NSError).localizedDescription)")
+                    throw ClipToolError.io("Could not place \(placement.clip.media): \((error as NSError).localizedDescription)")
                 }
                 if abs(sourceRange.duration.seconds - wanted.seconds) > 0.0005 {
                     compositionVideo.scaleTimeRange(CMTimeRange(start: at, duration: sourceRange.duration), toDuration: wanted)
@@ -356,7 +356,7 @@ public enum CompositionBuilder {
             withMediaType: .video,
             preferredTrackID: kCMPersistentTrackID_Invalid
         ) else {
-            throw SmidioError.io("Could not create a video track.")
+            throw ClipToolError.io("Could not create a video track.")
         }
         // Earliest first: inserting ahead of existing media would push it later.
         for gap in gaps.sorted(by: { $0.lowerBound < $1.lowerBound }) where !gap.isEmpty {
@@ -428,7 +428,7 @@ public enum CompositionBuilder {
                 nil
             )
         }
-        guard let audio = audios.first else { throw SmidioError.unsupportedMedia(url.lastPathComponent) }
+        guard let audio = audios.first else { throw ClipToolError.unsupportedMedia(url.lastPathComponent) }
         return (nil, LoadedSound(asset: asset, track: audio))
     }
 
@@ -540,12 +540,12 @@ public enum CompositionBuilder {
             let length = Timebase.frames(clip.sourceOut, fps: fps) - Timebase.frames(clip.sourceIn, fps: fps)
             guard length > 0, !clip.sound.muted, clip.sound.gain > 0.0001 else { continue }
             let audio = loaded[clip.media]?.audioTrack ?? sounds[clip.media]?.track
-            guard let audio else { throw SmidioError.noAudio(clip.id) }
+            guard let audio else { throw ClipToolError.noAudio(clip.id) }
             guard let track = composition.addMutableTrack(
                 withMediaType: .audio,
                 preferredTrackID: kCMPersistentTrackID_Invalid
             ) else {
-                throw SmidioError.io("Could not create an audio track.")
+                throw ClipToolError.io("Could not create an audio track.")
             }
             let at = cm(Timebase.frames(clip.start, fps: fps), fps: fps)
             let wanted = cm(length, fps: fps)
@@ -553,12 +553,12 @@ public enum CompositionBuilder {
             let requested = CMTimeRange(start: cm(Timebase.frames(clip.sourceIn, fps: fps), fps: fps), duration: wanted)
             let sourceRange = trackRange.intersection(requested)
             guard sourceRange.isValid, sourceRange.duration.seconds > 0 else {
-                throw SmidioError.io("Could not place \(clip.media): it has no audio in that range.")
+                throw ClipToolError.io("Could not place \(clip.media): it has no audio in that range.")
             }
             do {
                 try track.insertTimeRange(sourceRange, of: audio, at: at)
             } catch {
-                throw SmidioError.io("Could not place \(clip.media): \((error as NSError).localizedDescription)")
+                throw ClipToolError.io("Could not place \(clip.media): \((error as NSError).localizedDescription)")
             }
             if abs(sourceRange.duration.seconds - wanted.seconds) > 0.0005 {
                 track.scaleTimeRange(CMTimeRange(start: at, duration: sourceRange.duration), toDuration: wanted)
@@ -607,7 +607,7 @@ public enum CompositionBuilder {
     private static func loadVideo(_ url: URL) async throws -> LoadedVideo {
         let asset = AVURLAsset(url: url)
         let videos = try await asset.loadTracks(withMediaType: .video)
-        guard let video = videos.first else { throw SmidioError.unsupportedMedia(url.lastPathComponent) }
+        guard let video = videos.first else { throw ClipToolError.unsupportedMedia(url.lastPathComponent) }
         let audios = try await asset.loadTracks(withMediaType: .audio)
         let natural = try await video.load(.naturalSize)
         let preferred = try await video.load(.preferredTransform)
@@ -712,7 +712,7 @@ public enum CompositionBuilder {
         let ordered = points.filter { $0 >= 0 && $0 <= total }.sorted()
         var result: [AVMutableVideoCompositionInstruction] = []
         guard ordered.count >= 2 else {
-            throw SmidioError.io("The composition has no video.")
+            throw ClipToolError.io("The composition has no video.")
         }
         for index in 0..<(ordered.count - 1) {
             let start = ordered[index]
@@ -720,7 +720,7 @@ public enum CompositionBuilder {
             guard end > start else { continue }
             let active = slices.filter { $0.start <= start && $0.start + $0.length >= end }
             guard !active.isEmpty else {
-                throw SmidioError.io("The composition is missing video at frame \(start).")
+                throw ClipToolError.io("The composition is missing video at frame \(start).")
             }
             let instruction = AVMutableVideoCompositionInstruction()
             instruction.timeRange = CMTimeRange(start: cm(start, fps: fps), duration: cm(end - start, fps: fps))

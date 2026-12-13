@@ -43,10 +43,10 @@ struct ProjectManifest: Codable, Equatable {
 public enum TimelineName {
     public static func validate(_ raw: String) throws -> String {
         let name = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty else { throw SmidioError.io("A timeline needs a name.") }
-        guard name.count <= 80 else { throw SmidioError.io("Timeline names can be at most 80 characters.") }
+        guard !name.isEmpty else { throw ClipToolError.io("A timeline needs a name.") }
+        guard name.count <= 80 else { throw ClipToolError.io("Timeline names can be at most 80 characters.") }
         guard name.unicodeScalars.allSatisfy(isAllowed) else {
-            throw SmidioError.io("Timeline names use letters, numbers, spaces, hyphens, and underscores.")
+            throw ClipToolError.io("Timeline names use letters, numbers, spaces, hyphens, and underscores.")
         }
         return name
     }
@@ -92,7 +92,7 @@ public enum ProjectStore {
         if FileManager.default.fileExists(atPath: manifestURL(in: directory).path)
             || FileManager.default.fileExists(atPath: directory.appendingPathComponent("timeline.json").path)
         {
-            throw SmidioError.projectExists(directory.path)
+            throw ClipToolError.projectExists(directory.path)
         }
         do {
             try FileManager.default.createDirectory(
@@ -100,7 +100,7 @@ public enum ProjectStore {
                 withIntermediateDirectories: true
             )
         } catch {
-            throw SmidioError.io("Could not create \(directory.path): \(error.localizedDescription)")
+            throw ClipToolError.io("Could not create \(directory.path): \(error.localizedDescription)")
         }
         let timeline = Timeline(name: TimelineName.fromFolder(directory.lastPathComponent), preset: preset)
         var project = Project(
@@ -122,15 +122,15 @@ public enum ProjectStore {
         }
         let legacy = directory.appendingPathComponent("timeline.json")
         guard FileManager.default.fileExists(atPath: legacy.path) else {
-            throw SmidioError.notAProject(directory.path)
+            throw ClipToolError.notAProject(directory.path)
         }
         do {
             let timeline = try TimelineJSON.decode(Data(contentsOf: legacy))
             return Project(root: directory, active: timeline.name, timelines: [timeline], timeline: timeline)
-        } catch let error as SmidioError {
+        } catch let error as ClipToolError {
             throw error
         } catch {
-            throw SmidioError.io("Could not read \(legacy.path): \(error.localizedDescription)")
+            throw ClipToolError.io("Could not read \(legacy.path): \(error.localizedDescription)")
         }
     }
 
@@ -138,7 +138,7 @@ public enum ProjectStore {
     public static func addTimeline(named raw: String, preset: Preset, to project: inout Project) throws {
         let name = try TimelineName.validate(raw)
         if project.timelines.contains(where: { TimelineName.same($0.name, name) }) {
-            throw SmidioError.io("A timeline named \(name) already exists.")
+            throw ClipToolError.io("A timeline named \(name) already exists.")
         }
         project.syncActive()
         let timeline = Timeline(name: name, preset: preset)
@@ -152,7 +152,7 @@ public enum ProjectStore {
     public static func activate(_ raw: String, in project: inout Project) throws {
         let name = try TimelineName.validate(raw)
         guard let match = project.timelines.first(where: { TimelineName.same($0.name, name) }) else {
-            throw SmidioError.io("No timeline named \(name).")
+            throw ClipToolError.io("No timeline named \(name).")
         }
         if project.active == match.name, project.timeline.name == match.name {
             return
@@ -163,10 +163,10 @@ public enum ProjectStore {
         if FileManager.default.fileExists(atPath: url.path) {
             do {
                 next = try TimelineJSON.decode(Data(contentsOf: url))
-            } catch let error as SmidioError {
+            } catch let error as ClipToolError {
                 throw error
             } catch {
-                throw SmidioError.io("Could not read \(url.path): \(error.localizedDescription)")
+                throw ClipToolError.io("Could not read \(url.path): \(error.localizedDescription)")
             }
             next.name = match.name
         }
@@ -179,10 +179,10 @@ public enum ProjectStore {
     public static func removeTimeline(named raw: String, from project: inout Project) throws {
         let name = try TimelineName.validate(raw)
         guard project.timelines.count > 1 else {
-            throw SmidioError.io("A project needs at least one timeline.")
+            throw ClipToolError.io("A project needs at least one timeline.")
         }
         guard let match = project.timelines.first(where: { TimelineName.same($0.name, name) }) else {
-            throw SmidioError.io("No timeline named \(name).")
+            throw ClipToolError.io("No timeline named \(name).")
         }
         project.syncActive()
         project.timelines.removeAll { $0.name == match.name }
@@ -196,7 +196,7 @@ public enum ProjectStore {
             do {
                 try FileManager.default.removeItem(at: file)
             } catch {
-                throw SmidioError.io("Could not remove \(file.path): \(error.localizedDescription)")
+                throw ClipToolError.io("Could not remove \(file.path): \(error.localizedDescription)")
             }
         }
     }
@@ -209,20 +209,20 @@ public enum ProjectStore {
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         } catch {
-            throw SmidioError.io("Could not create \(directory.path): \(error.localizedDescription)")
+            throw ClipToolError.io("Could not create \(directory.path): \(error.localizedDescription)")
         }
         for timeline in project.timelines {
             let data: Data
             do {
                 data = try TimelineJSON.data(timeline)
             } catch {
-                throw SmidioError.io("Could not encode the timeline: \(error.localizedDescription)")
+                throw ClipToolError.io("Could not encode the timeline: \(error.localizedDescription)")
             }
             let url = timelineFile(named: timeline.name, in: project.root)
             do {
                 try data.write(to: url, options: .atomic)
             } catch {
-                throw SmidioError.io("Could not write \(url.path): \(error.localizedDescription)")
+                throw ClipToolError.io("Could not write \(url.path): \(error.localizedDescription)")
             }
         }
         let manifest = ProjectManifest(
@@ -236,13 +236,13 @@ public enum ProjectStore {
             encoder.outputFormatting = [.prettyPrinted, .withoutEscapingSlashes]
             manifestData = try encoder.encode(manifest)
         } catch {
-            throw SmidioError.io("Could not encode the project: \(error.localizedDescription)")
+            throw ClipToolError.io("Could not encode the project: \(error.localizedDescription)")
         }
         let manifestFile = manifestURL(in: project.root)
         do {
             try manifestData.write(to: manifestFile, options: .atomic)
         } catch {
-            throw SmidioError.io("Could not write \(manifestFile.path): \(error.localizedDescription)")
+            throw ClipToolError.io("Could not write \(manifestFile.path): \(error.localizedDescription)")
         }
         let legacy = project.root.appendingPathComponent("timeline.json")
         if FileManager.default.fileExists(atPath: legacy.path) {
@@ -255,7 +255,7 @@ public enum ProjectStore {
     public static func importMedia(from file: URL, into project: Project) throws -> String {
         let source = file.standardizedFileURL
         guard FileManager.default.fileExists(atPath: source.path) else {
-            throw SmidioError.mediaNotFound(source.path)
+            throw ClipToolError.mediaNotFound(source.path)
         }
         let mediaDir = project.root.appendingPathComponent("media", isDirectory: true)
         try FileManager.default.createDirectory(at: mediaDir, withIntermediateDirectories: true)
@@ -277,7 +277,7 @@ public enum ProjectStore {
         do {
             try FileManager.default.copyItem(at: source, to: dest)
         } catch {
-            throw SmidioError.io("Could not copy \(source.path): \(error.localizedDescription)")
+            throw ClipToolError.io("Could not copy \(source.path): \(error.localizedDescription)")
         }
         return "media/\(filename)"
     }
@@ -307,13 +307,13 @@ public enum ProjectStore {
         do {
             manifest = try JSONDecoder().decode(ProjectManifest.self, from: Data(contentsOf: url))
         } catch {
-            throw SmidioError.io("Could not read \(url.path): \(error.localizedDescription)")
+            throw ClipToolError.io("Could not read \(url.path): \(error.localizedDescription)")
         }
         guard manifest.version == 1 else {
-            throw SmidioError.io("Unsupported project version \(manifest.version).")
+            throw ClipToolError.io("Unsupported project version \(manifest.version).")
         }
         guard !manifest.timelines.isEmpty else {
-            throw SmidioError.io("The project has no timelines.")
+            throw ClipToolError.io("The project has no timelines.")
         }
         var timelines: [Timeline] = []
         for name in manifest.timelines {
@@ -322,15 +322,15 @@ public enum ProjectStore {
                 var timeline = try TimelineJSON.decode(Data(contentsOf: file))
                 timeline.name = name
                 timelines.append(timeline)
-            } catch let error as SmidioError {
+            } catch let error as ClipToolError {
                 throw error
             } catch {
-                throw SmidioError.io("Could not read \(file.path): \(error.localizedDescription)")
+                throw ClipToolError.io("Could not read \(file.path): \(error.localizedDescription)")
             }
         }
         let active = timelines.first { TimelineName.same($0.name, manifest.active) }?.name ?? timelines[0].name
         guard let timeline = timelines.first(where: { $0.name == active }) else {
-            throw SmidioError.io("The active timeline is missing.")
+            throw ClipToolError.io("The active timeline is missing.")
         }
         return Project(root: directory, active: active, timelines: timelines, timeline: timeline)
     }

@@ -10,7 +10,7 @@ public enum TranscriptEngine: String, Equatable, Sendable {
         let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
         if trimmed.isEmpty || trimmed == "native" || trimmed == "apple" || trimmed == "speech" { return .native }
         if trimmed == "whisper" || trimmed == "whisperkit" { return .whisper }
-        throw SmidioError.io("engine must be native or whisper.")
+        throw ClipToolError.io("engine must be native or whisper.")
     }
 }
 
@@ -72,14 +72,14 @@ public enum SpeechResultFile {
         do {
             data = try Data(contentsOf: url)
         } catch {
-            throw SmidioError.io("Native transcription did not return a result.")
+            throw ClipToolError.io("Native transcription did not return a result.")
         }
         guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            throw SmidioError.io("Native transcription returned an unreadable result.")
+            throw ClipToolError.io("Native transcription returned an unreadable result.")
         }
         if object["ok"] as? Bool != true {
             let message = object["error"] as? String ?? "Native transcription failed."
-            throw SmidioError.io(message)
+            throw ClipToolError.io(message)
         }
         guard let segments = object["segments"] as? [[String: Any]] else { return [] }
         return try segments.map { segment in
@@ -114,7 +114,7 @@ public enum SpeechResultFile {
               let start = number(object["start"]),
               let end = number(object["end"])
         else {
-            throw SmidioError.io("Native transcription returned a word without times.")
+            throw ClipToolError.io("Native transcription returned a word without times.")
         }
         let confidence = number(object["confidence"]) ?? 0
         return SpokenWord(text: text, start: start, end: end, confidence: confidence)

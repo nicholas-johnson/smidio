@@ -1,12 +1,12 @@
 import AVFoundation
 import Foundation
-import SmidioCore
+import ClipToolCore
 import Speech
 
 /// Apple Speech, the default engine. Recognition runs in a small app launched by Launch Services.
-/// Calling Speech inside `smidio-mcp` aborts under Cursor, because the responsible process has no usage description.
+/// Calling Speech inside `clip-tool-mcp` aborts under Cursor, because the responsible process has no usage description.
 public enum NativeSpeech {
-    static let workerFlag = "--smidio-speech-worker"
+    static let workerFlag = "--clip-tool-speech-worker"
 
     public static var isWorker: Bool {
         CommandLine.arguments.contains(workerFlag)
@@ -21,7 +21,7 @@ public enum NativeSpeech {
             try SpeechResultFile.write(segments: segments, to: job.output)
             exit(0)
         } catch {
-            let message = (error as? SmidioError)?.description ?? error.localizedDescription
+            let message = (error as? ClipToolError)?.description ?? error.localizedDescription
             if let output {
                 try? SpeechResultFile.writeFailure(message, to: output)
             }
@@ -33,7 +33,7 @@ public enum NativeSpeech {
     /// Extracts audio, asks the helper for words, then snaps edges to the waveform.
     static func transcribe(url: URL, language: String?) async throws -> [SpokenSegment] {
         let directory = FileManager.default.temporaryDirectory
-            .appendingPathComponent("smidio-native-\(UUID().uuidString)", isDirectory: true)
+            .appendingPathComponent("clip-tool-native-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
         let audio = directory.appendingPathComponent("speech.m4a")
@@ -58,7 +58,7 @@ public enum NativeSpeech {
             return args[index + 1]
         }
         guard let audio = value("--audio"), let output = value("--out") else {
-            throw SmidioError.io("The speech helper was started without an audio file.")
+            throw ClipToolError.io("The speech helper was started without an audio file.")
         }
         let language = value("--language")?.trimmingCharacters(in: .whitespacesAndNewlines)
         let spoken = (language?.isEmpty == false) ? language : nil
@@ -66,7 +66,7 @@ public enum NativeSpeech {
     }
 }
 
-/// Installs `SmidioSpeech.app` and opens it so Speech permission belongs to Smidio.
+/// Installs `ClipToolSpeech.app` and opens it so Speech permission belongs to Clip Tool.
 enum SpeechHost {
     static func launch(audio: URL, output: URL, language: String?, logs: URL) throws {
         let app = try SpeechBundle.install()
@@ -93,9 +93,9 @@ enum SpeechHost {
         let note = (try? String(contentsOf: stderr, encoding: .utf8))?
             .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         if note.isEmpty {
-            throw SmidioError.io("Native transcription did not start (open exited \(status)).")
+            throw ClipToolError.io("Native transcription did not start (open exited \(status)).")
         }
-        throw SmidioError.io(note)
+        throw ClipToolError.io(note)
     }
 
     @discardableResult
@@ -113,7 +113,7 @@ enum SpeechHost {
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             if process.terminationStatus != 0 {
                 let detail = errorText.isEmpty ? "exit \(process.terminationStatus)" : errorText
-                throw SmidioError.io("Could not prepare speech recognition: \(detail)")
+                throw ClipToolError.io("Could not prepare speech recognition: \(detail)")
             }
         } else {
             try process.run()
@@ -124,20 +124,20 @@ enum SpeechHost {
 }
 
 enum SpeechBundle {
-    private static let executableName = "SmidioSpeech"
+    private static let executableName = "ClipToolSpeech"
 
     static func install() throws -> URL {
         guard let source = Bundle.main.executableURL else {
-            throw SmidioError.io("Could not find the Smidio executable to run speech recognition.")
+            throw ClipToolError.io("Could not find the Clip Tool executable to run speech recognition.")
         }
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("Smidio", isDirectory: true)
-        let app = support.appendingPathComponent("SmidioSpeech.app", isDirectory: true)
+            .appendingPathComponent("Clip Tool", isDirectory: true)
+        let app = support.appendingPathComponent("ClipToolSpeech.app", isDirectory: true)
         let contents = app.appendingPathComponent("Contents", isDirectory: true)
         let macOS = contents.appendingPathComponent("MacOS", isDirectory: true)
         let destination = macOS.appendingPathComponent(executableName)
         let plist = contents.appendingPathComponent("Info.plist")
-        let stamp = support.appendingPathComponent("SmidioSpeech.stamp")
+        let stamp = support.appendingPathComponent("ClipToolSpeech.stamp")
         try FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
         let sourceStamp = try stampText(for: source)
         let installed = (try? String(contentsOf: stamp, encoding: .utf8)) ?? ""
@@ -171,13 +171,13 @@ enum SpeechBundle {
     <plist version="1.0">
     <dict>
       <key>CFBundleIdentifier</key>
-      <string>com.smidio.speech</string>
+      <string>com.clip-tool.speech</string>
       <key>CFBundleName</key>
-      <string>Smidio</string>
+      <string>Clip Tool</string>
       <key>CFBundleDisplayName</key>
-      <string>Smidio</string>
+      <string>Clip Tool</string>
       <key>CFBundleExecutable</key>
-      <string>SmidioSpeech</string>
+      <string>ClipToolSpeech</string>
       <key>CFBundlePackageType</key>
       <string>APPL</string>
       <key>CFBundleShortVersionString</key>
@@ -189,7 +189,7 @@ enum SpeechBundle {
       <key>LSMinimumSystemVersion</key>
       <string>15.0</string>
       <key>NSSpeechRecognitionUsageDescription</key>
-      <string>Smidio transcribes speech in your videos so edits can land on words.</string>
+      <string>Clip Tool transcribes speech in your videos so edits can land on words.</string>
     </dict>
     </plist>
     """
@@ -201,7 +201,7 @@ private enum NativeRecognizer {
         try await authorize()
         let recognizer = try makeRecognizer(language: language)
         guard recognizer.supportsOnDeviceRecognition else {
-            throw SmidioError.io(
+            throw ClipToolError.io(
                 "On-device speech recognition is not available for \(recognizer.locale.identifier). Download the language in System Settings, then try engine native again."
             )
         }
@@ -248,11 +248,11 @@ private enum NativeRecognizer {
         case .authorized:
             return
         case .denied, .restricted, .notDetermined:
-            throw SmidioError.io(
-                "Speech recognition is turned off for Smidio. Enable it in System Settings > Privacy & Security > Speech Recognition."
+            throw ClipToolError.io(
+                "Speech recognition is turned off for Clip Tool. Enable it in System Settings > Privacy & Security > Speech Recognition."
             )
         @unknown default:
-            throw SmidioError.io("Speech recognition is not available.")
+            throw ClipToolError.io("Speech recognition is not available.")
         }
     }
 
@@ -280,7 +280,7 @@ private enum NativeRecognizer {
             }
         }
         let name = language ?? Locale.current.identifier
-        throw SmidioError.io(
+        throw ClipToolError.io(
             "Native speech recognition is not available for \(name). Download the language in System Settings, or pass a language such as en-US."
         )
     }
@@ -321,7 +321,7 @@ private enum NativeRecognizer {
             }
             if Date() >= deadline {
                 task.cancel()
-                handle.markDone(error: SmidioError.io("Native transcription timed out."))
+                handle.markDone(error: ClipToolError.io("Native transcription timed out."))
                 break
             }
             RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.1))
@@ -429,14 +429,14 @@ private func speechError(_ error: Error) -> Error {
     let ns = error as NSError
     let message = error.localizedDescription
     if ns.domain == "kAFAssistantErrorDomain" && (ns.code == 1700 || ns.code == 1107) {
-        return SmidioError.io(
+        return ClipToolError.io(
             "\(message) Download the speech language in System Settings, then try engine native again."
         )
     }
     if message.lowercased().contains("not authorized") || message.lowercased().contains("denied") {
-        return SmidioError.io(
-            "Speech recognition is turned off for Smidio. Enable it in System Settings > Privacy & Security > Speech Recognition."
+        return ClipToolError.io(
+            "Speech recognition is turned off for Clip Tool. Enable it in System Settings > Privacy & Security > Speech Recognition."
         )
     }
-    return SmidioError.io("Native transcription failed: \(message)")
+    return ClipToolError.io("Native transcription failed: \(message)")
 }

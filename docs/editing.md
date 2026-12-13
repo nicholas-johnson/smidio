@@ -1,6 +1,6 @@
 # Editing
 
-`TimelineEditor.apply` is the edit. The app, `smidio`, and `smidio-mcp` all call it, then `ProjectStore` writes the folder. Times snap to whole frames at the timeline's frame rate before they are stored.
+`TimelineEditor.apply` is the edit. The app, `clip-tool`, and `clip-tool-mcp` all call it, then `ProjectStore` writes the folder. Times snap to whole frames at the timeline's frame rate before they are stored.
 
 ## Presets
 

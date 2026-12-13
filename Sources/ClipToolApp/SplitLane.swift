@@ -1,5 +1,5 @@
 import SwiftUI
-import SmidioCore
+import ClipToolCore
 
 /// Where the second lane's split starts, ends, and animates, in timeline points. It follows a drag in progress.
 struct SplitLaneMetrics {

@@ -2,13 +2,13 @@
 import PackageDescription
 
 let package = Package(
-    name: "Smidio",
+    name: "ClipTool",
     platforms: [.macOS(.v15)],
     products: [
-        .library(name: "SmidioCore", targets: ["SmidioCore"]),
-        .executable(name: "smidio", targets: ["smidio"]),
-        .executable(name: "smidio-mcp", targets: ["smidio-mcp"]),
-        .executable(name: "SmidioApp", targets: ["SmidioApp"]),
+        .library(name: "ClipToolCore", targets: ["ClipToolCore"]),
+        .executable(name: "clip-tool", targets: ["clip-tool"]),
+        .executable(name: "clip-tool-mcp", targets: ["clip-tool-mcp"]),
+        .executable(name: "ClipToolApp", targets: ["ClipToolApp"]),
     ],
     dependencies: [
         .package(url: "https://github.com/apple/swift-argument-parser", from: "1.5.0"),
@@ -16,65 +16,65 @@ let package = Package(
     ],
     targets: [
         .target(
-            name: "SmidioCore",
-            path: "Sources/SmidioCore",
+            name: "ClipToolCore",
+            path: "Sources/ClipToolCore",
             swiftSettings: [.swiftLanguageMode(.v5)]
         ),
         .target(
-            name: "SmidioSpeech",
+            name: "ClipToolSpeech",
             dependencies: [
-                "SmidioCore",
+                "ClipToolCore",
                 .product(name: "WhisperKit", package: "argmax-oss-swift"),
             ],
-            path: "Sources/SmidioSpeech",
+            path: "Sources/ClipToolSpeech",
             swiftSettings: [.swiftLanguageMode(.v5)],
             linkerSettings: [.linkedFramework("Speech")]
         ),
         .executableTarget(
-            name: "smidio",
+            name: "clip-tool",
             dependencies: [
-                "SmidioCore",
-                "SmidioSpeech",
+                "ClipToolCore",
+                "ClipToolSpeech",
                 .product(name: "ArgumentParser", package: "swift-argument-parser"),
             ],
-            path: "Sources/SmidioCLI",
+            path: "Sources/ClipToolCLI",
             swiftSettings: [.swiftLanguageMode(.v5)]
         ),
         .executableTarget(
-            name: "smidio-mcp",
-            dependencies: ["SmidioCore", "SmidioSpeech"],
-            path: "Sources/SmidioMCP",
+            name: "clip-tool-mcp",
+            dependencies: ["ClipToolCore", "ClipToolSpeech"],
+            path: "Sources/ClipToolMCP",
             swiftSettings: [.swiftLanguageMode(.v5)]
         ),
         .executableTarget(
-            name: "SmidioApp",
-            dependencies: ["SmidioCore"],
-            path: "Sources/SmidioApp",
+            name: "ClipToolApp",
+            dependencies: ["ClipToolCore"],
+            path: "Sources/ClipToolApp",
             resources: [.process("Resources/AppIcon.png")],
             swiftSettings: [.swiftLanguageMode(.v5)]
         ),
         .testTarget(
-            name: "SmidioCoreTests",
-            dependencies: ["SmidioCore"],
-            path: "Tests/SmidioCoreTests",
+            name: "ClipToolCoreTests",
+            dependencies: ["ClipToolCore"],
+            path: "Tests/ClipToolCoreTests",
             swiftSettings: [.swiftLanguageMode(.v5)]
         ),
         .testTarget(
-            name: "SmidioAppTests",
-            dependencies: ["SmidioApp", "SmidioCore"],
-            path: "Tests/SmidioAppTests",
+            name: "ClipToolAppTests",
+            dependencies: ["ClipToolApp", "ClipToolCore"],
+            path: "Tests/ClipToolAppTests",
             swiftSettings: [.swiftLanguageMode(.v5)]
         ),
         .testTarget(
-            name: "SmidioCLITests",
-            dependencies: ["smidio"],
-            path: "Tests/SmidioCLITests",
+            name: "ClipToolCLITests",
+            dependencies: ["clip-tool"],
+            path: "Tests/ClipToolCLITests",
             swiftSettings: [.swiftLanguageMode(.v5)]
         ),
         .testTarget(
-            name: "SmidioMCPTests",
-            dependencies: ["smidio-mcp", "SmidioCore"],
-            path: "Tests/SmidioMCPTests",
+            name: "ClipToolMCPTests",
+            dependencies: ["clip-tool-mcp", "ClipToolCore"],
+            path: "Tests/ClipToolMCPTests",
             swiftSettings: [.swiftLanguageMode(.v5)]
         ),
     ]

@@ -4,7 +4,7 @@ import ImageIO
 import UniformTypeIdentifiers
 import XCTest
 
-@testable import SmidioCore
+@testable import ClipToolCore
 
 final class TimelineEditorTests: XCTestCase {
     func testJSONRoundTripUsesInAndOutKeys() throws {
@@ -74,7 +74,7 @@ final class TimelineEditorTests: XCTestCase {
         do {
             _ = try await TimelineEditor.apply(.split(id: "c3", at: 0), to: &timeline, media: media)
             XCTFail("A split on the boundary should fail.")
-        } catch SmidioError.splitNotInsideClip {
+        } catch ClipToolError.splitNotInsideClip {
         }
 
         _ = try await TimelineEditor.apply(
@@ -99,7 +99,7 @@ final class TimelineEditorTests: XCTestCase {
                 media: media
             )
             XCTFail("Videos do not belong on the overlay track.")
-        } catch SmidioError.imagesOnlyOnOverlay {
+        } catch ClipToolError.imagesOnlyOnOverlay {
         }
     }
 
@@ -142,7 +142,7 @@ final class TimelineEditorTests: XCTestCase {
         do {
             _ = try await TimelineEditor.apply(.detachAudio(id: "c1"), to: &timeline, media: media)
             XCTFail("Detaching twice should fail.")
-        } catch SmidioError.audioAlreadyDetached {
+        } catch ClipToolError.audioAlreadyDetached {
         }
 
         _ = try await TimelineEditor.apply(
@@ -153,7 +153,7 @@ final class TimelineEditorTests: XCTestCase {
         do {
             _ = try await TimelineEditor.apply(.detachAudio(id: "c2"), to: &timeline, media: media)
             XCTFail("A silent clip has nothing to detach.")
-        } catch SmidioError.noAudio {
+        } catch ClipToolError.noAudio {
         }
 
         _ = try await TimelineEditor.apply(
@@ -165,7 +165,7 @@ final class TimelineEditorTests: XCTestCase {
         do {
             _ = try await TimelineEditor.apply(.detachAudio(id: stillID), to: &timeline, media: media)
             XCTFail("A still has nothing to detach.")
-        } catch SmidioError.noAudio {
+        } catch ClipToolError.noAudio {
         }
 
         _ = try await TimelineEditor.apply(.remove(id: "a1"), to: &timeline, media: media)
@@ -218,7 +218,7 @@ final class TimelineEditorTests: XCTestCase {
                 media: media
             )
             XCTFail("An audio clip is moved, not slipped.")
-        } catch let error as SmidioError {
+        } catch let error as ClipToolError {
             XCTAssertTrue(error.description.contains("audio lane"))
         }
         do {
@@ -228,7 +228,7 @@ final class TimelineEditorTests: XCTestCase {
                 media: media
             )
             XCTFail("A recording does not go on the picture lane.")
-        } catch let error as SmidioError {
+        } catch let error as ClipToolError {
             XCTAssertTrue(error.description.contains("audio track"))
         }
 
@@ -374,21 +374,21 @@ final class TimelineEditorTests: XCTestCase {
     }
 
     func testProjectRoundTrip() throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("smidio-\(UUID().uuidString)")
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("clip-tool-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: root) }
         let project = try ProjectStore.create(at: root, preset: .shorts)
         let opened = try ProjectStore.open(at: root)
         XCTAssertEqual(opened.timeline.preset, .shorts)
         XCTAssertEqual(opened.timeline.name, project.timeline.name)
         XCTAssertThrowsError(try ProjectStore.create(at: root, preset: .youtube)) { error in
-            guard case SmidioError.projectExists = error else {
+            guard case ClipToolError.projectExists = error else {
                 return XCTFail("Expected an existing-project error.")
             }
         }
     }
 
     func testLegacyTimelineFileOpensAndMigrates() throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("smidio-\(UUID().uuidString)")
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("clip-tool-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
         let json = """
@@ -408,7 +408,7 @@ final class TimelineEditorTests: XCTestCase {
     }
 
     func testTimelinesStaySeparate() async throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("smidio-\(UUID().uuidString)")
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("clip-tool-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: root) }
         var project = try ProjectStore.create(at: root, preset: .youtube)
         let original = project.active
@@ -453,9 +453,9 @@ final class TimelineEditorTests: XCTestCase {
     }
 
     func testConnectWritesEachAssistantWithoutClobberingTheRest() throws {
-        let home = FileManager.default.temporaryDirectory.appendingPathComponent("smidio-home-\(UUID().uuidString)", isDirectory: true)
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent("clip-tool-home-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: home) }
-        let launch = MCPLaunch(command: "/tmp/smidio-mcp", args: [])
+        let launch = MCPLaunch(command: "/tmp/clip-tool-mcp", args: [])
         let claude = ClientConnect.configFile(for: .claude, home: home)
         try FileManager.default.createDirectory(at: claude.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data(#"{"preferred":"dark","mcpServers":{"filesystem":{"command":"npx"}}}"#.utf8).write(to: claude)
@@ -465,8 +465,8 @@ final class TimelineEditorTests: XCTestCase {
         XCTAssertEqual(saved?["preferred"] as? String, "dark")
         let servers = saved?["mcpServers"] as? [String: Any]
         XCTAssertNotNil(servers?["filesystem"])
-        let smidio = servers?["smidio"] as? [String: Any]
-        XCTAssertEqual(smidio?["command"] as? String, "/tmp/smidio-mcp")
+        let server = servers?["clip-tool"] as? [String: Any]
+        XCTAssertEqual(server?["command"] as? String, "/tmp/clip-tool-mcp")
 
         let broken = ClientConnect.configFile(for: .cursor, home: home)
         try FileManager.default.createDirectory(at: broken.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -488,10 +488,10 @@ final class TimelineEditorTests: XCTestCase {
         _ = try ClientConnect.install(launch: MCPLaunch(command: "/bin/old", args: ["a"]), for: .grok, home: home)
         _ = try ClientConnect.install(launch: launch, for: .grok, home: home)
         let toml = try String(contentsOf: grokFile, encoding: .utf8)
-        XCTAssertEqual(toml.components(separatedBy: "[mcp_servers.smidio]").count - 1, 1)
+        XCTAssertEqual(toml.components(separatedBy: "[mcp_servers.clip-tool]").count - 1, 1)
         XCTAssertTrue(toml.contains("[mcp_servers.other]"))
         XCTAssertTrue(toml.contains("model = \"grok\""))
-        XCTAssertTrue(toml.contains("command = \"/tmp/smidio-mcp\""))
+        XCTAssertTrue(toml.contains("command = \"/tmp/clip-tool-mcp\""))
         XCTAssertFalse(toml.contains("/bin/old"))
         XCTAssertTrue(ClientConnect.isInstalled(.grok, home: home))
         XCTAssertFalse(ClientConnect.isInstalled(.chatgpt, home: home))
@@ -775,7 +775,7 @@ final class ExportTests: XCTestCase {
     }
 
     private func makeScratch() throws -> URL {
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("smidio-\(UUID().uuidString)", isDirectory: true)
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("clip-tool-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
         return url
     }
@@ -833,7 +833,7 @@ private struct MemoryCatalog: MediaCatalog {
     var items: [String: MediaKind]
 
     func kind(of relativePath: String) async throws -> MediaKind {
-        guard let kind = items[relativePath] else { throw SmidioError.mediaNotFound(relativePath) }
+        guard let kind = items[relativePath] else { throw ClipToolError.mediaNotFound(relativePath) }
         return kind
     }
 }
