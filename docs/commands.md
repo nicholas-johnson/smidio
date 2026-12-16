@@ -80,7 +80,7 @@ The app writes the server into the client's config and leaves every other settin
 | Grok | `~/.grok/config.toml` | `[mcp_servers.clip-tool]` |
 | ChatGPT | `~/.codex/config.toml` | `[mcp_servers.clip-tool]` |
 
-Opened from the package, the app runs `swift build --product clip-tool-mcp` and points the config at `.build/debug/clip-tool-mcp`. A binary named `clip-tool-mcp` beside the app is used when the package is not found. Restart the client after connecting so it loads the server.
+Opened from the repository, the app runs `swift build --package-path cliptool-mcp --product clip-tool-mcp` and points the config at `cliptool-mcp/.build/debug/clip-tool-mcp`. A binary named `clip-tool-mcp` beside the app is used when that package is not found. Restart the client after connecting so it loads the server.
 
 To point a client at a binary yourself:
 

@@ -1,7 +1,7 @@
 import Foundation
 import ClipToolCore
 
-/// Builds `clip-tool-mcp` from the package when the app is opened from it, then asks `ClientConnect` to write the client's config.
+/// Builds `clip-tool-mcp` from the CliptoolMCP package beside this one, then asks `ClientConnect` to write the client's config.
 enum MCPConnector {
     static func connect(_ client: AssistantClient) async throws -> URL {
         let launch = try await resolveLaunch()
@@ -18,21 +18,21 @@ enum MCPConnector {
     }
 
     private static func resolveLaunch() async throws -> MCPLaunch {
-        if let root = packageRoot(), let swift = findSwift() {
-            try await buildServer(swift: swift, root: root)
-            let binary = root.appendingPathComponent(".build/debug/clip-tool-mcp")
+        if let root = packageRoot(), let swift = findSwift(), let mcp = mcpPackage(near: root) {
+            try await buildServer(swift: swift, root: mcp)
+            let binary = mcp.appendingPathComponent(".build/debug/clip-tool-mcp")
             if FileManager.default.isExecutableFile(atPath: binary.path) {
                 return MCPLaunch(command: binary.path, args: [])
             }
             return MCPLaunch(
                 command: swift.path,
-                args: ["run", "--package-path", root.path, "clip-tool-mcp"]
+                args: ["run", "--package-path", mcp.path, "clip-tool-mcp"]
             )
         }
         if let sibling = siblingBinary() {
             return MCPLaunch(command: sibling.path, args: [])
         }
-        throw ClipToolError.io("Clip Tool can't find the project that builds its assistant connection. Open the app from the Clip Tool folder.")
+        throw ClipToolError.io("Clip Tool can't find CliptoolMCP. Open the app from the cliptool-ui package, next to cliptool-mcp.")
     }
 
     private static func buildServer(swift: URL, root: URL) async throws {
@@ -74,6 +74,14 @@ enum MCPConnector {
             return url
         }
         return nil
+    }
+
+    /// `cliptool-mcp` sits next to the UI package.
+    private static func mcpPackage(near uiPackage: URL) -> URL? {
+        let sibling = uiPackage.deletingLastPathComponent().appendingPathComponent("cliptool-mcp")
+        let manifest = sibling.appendingPathComponent("Package.swift")
+        guard FileManager.default.fileExists(atPath: manifest.path) else { return nil }
+        return sibling
     }
 
     private static func packageRoot() -> URL? {

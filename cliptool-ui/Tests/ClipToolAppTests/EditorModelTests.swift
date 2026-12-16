@@ -4,7 +4,7 @@ import UniformTypeIdentifiers
 import XCTest
 
 @testable import ClipToolApp
-@testable import ClipToolCore
+import ClipToolCore
 
 @MainActor
 final class EditorModelTests: XCTestCase {

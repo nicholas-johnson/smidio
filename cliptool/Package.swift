@@ -6,9 +6,8 @@ let package = Package(
     platforms: [.macOS(.v15)],
     products: [
         .library(name: "ClipToolCore", targets: ["ClipToolCore"]),
+        .library(name: "ClipToolSpeech", targets: ["ClipToolSpeech"]),
         .executable(name: "clip-tool", targets: ["clip-tool"]),
-        .executable(name: "clip-tool-mcp", targets: ["clip-tool-mcp"]),
-        .executable(name: "ClipToolApp", targets: ["ClipToolApp"]),
     ],
     dependencies: [
         .package(url: "https://github.com/apple/swift-argument-parser", from: "1.5.0"),
@@ -40,19 +39,6 @@ let package = Package(
             path: "Sources/ClipToolCLI",
             swiftSettings: [.swiftLanguageMode(.v5)]
         ),
-        .executableTarget(
-            name: "clip-tool-mcp",
-            dependencies: ["ClipToolCore", "ClipToolSpeech"],
-            path: "Sources/ClipToolMCP",
-            swiftSettings: [.swiftLanguageMode(.v5)]
-        ),
-        .executableTarget(
-            name: "ClipToolApp",
-            dependencies: ["ClipToolCore"],
-            path: "Sources/ClipToolApp",
-            resources: [.process("Resources/AppIcon.png")],
-            swiftSettings: [.swiftLanguageMode(.v5)]
-        ),
         .testTarget(
             name: "ClipToolCoreTests",
             dependencies: ["ClipToolCore"],
@@ -60,21 +46,9 @@ let package = Package(
             swiftSettings: [.swiftLanguageMode(.v5)]
         ),
         .testTarget(
-            name: "ClipToolAppTests",
-            dependencies: ["ClipToolApp", "ClipToolCore"],
-            path: "Tests/ClipToolAppTests",
-            swiftSettings: [.swiftLanguageMode(.v5)]
-        ),
-        .testTarget(
             name: "ClipToolCLITests",
             dependencies: ["clip-tool"],
             path: "Tests/ClipToolCLITests",
-            swiftSettings: [.swiftLanguageMode(.v5)]
-        ),
-        .testTarget(
-            name: "ClipToolMCPTests",
-            dependencies: ["clip-tool-mcp", "ClipToolCore"],
-            path: "Tests/ClipToolMCPTests",
             swiftSettings: [.swiftLanguageMode(.v5)]
         ),
     ]

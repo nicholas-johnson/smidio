@@ -2,6 +2,8 @@
 
 Clip Tool edits video as a folder. The Mac app, the `clip-tool` command, and the `clip-tool-mcp` server all read and write that folder through one library, `ClipToolCore`. An assistant and the app can edit the same project at the same time: the app reloads when the folder changes.
 
+Cliptool is that library and the command. Cliptool UI and CliptoolMCP are separate packages that depend on it.
+
 A project holds one or more timelines. Each timeline is a JSON file. Media stays in `media/` and is referenced by a path such as `media/clip.mp4`. Times in JSON are seconds. Edits snap to the preset's frame grid, which is 30 fps.
 
 ## Requirements
@@ -9,23 +11,24 @@ A project holds one or more timelines. Each timeline is a JSON file. Media stays
 macOS 15 and Swift 6.
 
 ```sh
-swift build
-swift test
-swift run ClipToolApp
-swift run clip-tool --help
+swift test --package-path cliptool
+swift test --package-path cliptool-ui
+swift test --package-path cliptool-mcp
+swift run --package-path cliptool-ui ClipToolApp
+swift run --package-path cliptool clip-tool --help
 ```
 
-`swift run clip-tool-mcp` speaks [MCP](https://modelcontextprotocol.io) on stdin and stdout. The app can install that server into Claude, Grok, ChatGPT, and Cursor. See [Commands](docs/commands.md).
+`swift run --package-path cliptool-mcp clip-tool-mcp` speaks [MCP](https://modelcontextprotocol.io) on stdin and stdout. The app can install that server into Claude, Grok, ChatGPT, and Cursor. See [Commands](docs/commands.md).
 
 ## Programs
 
-| Program | Target | What it does |
+| Program | Package | What it does |
 | --- | --- | --- |
-| `ClipToolApp` | `ClipToolApp` | Preview, timeline, import, split, detach, export, and connect an assistant. |
-| `clip-tool` | `clip-tool` | The same edits from the shell. Every command prints JSON. |
-| `clip-tool-mcp` | `clip-tool-mcp` | The same edits as MCP tools. |
-| — | `ClipToolCore` | Project files, the timeline, edits, geometry, composition, export, and screenshots. |
-| — | `ClipToolSpeech` | Whisper transcription. The app does not link this target. |
+| `ClipToolApp` | `cliptool-ui` | Preview, timeline, import, split, detach, export, and connect an assistant. |
+| `clip-tool` | `cliptool` | The same edits from the shell. Every command prints JSON. |
+| `clip-tool-mcp` | `cliptool-mcp` | The same edits as MCP tools. |
+| `ClipToolCore` | `cliptool` | Project files, the timeline, edits, geometry, composition, export, and screenshots. |
+| `ClipToolSpeech` | `cliptool` | Whisper transcription. The app does not link this library. |
 
 ## A project
 
@@ -81,4 +84,4 @@ The full command and tool list is in [Commands](docs/commands.md).
 - Undo covers clip edits. Switching timelines clears the undo stack.
 - The window watches `project.json` and `timelines/`. An assistant's save shows up in the preview.
 
-Connect, on the welcome window, builds `clip-tool-mcp` when the app is opened from the package and writes the client's config. Other settings in that file stay in place. The server name is `clip-tool`.
+Connect, on the welcome window, builds `clip-tool-mcp` from the CliptoolMCP package next to Cliptool UI and writes the client's config. Other settings in that file stay in place. The server name is `clip-tool`.

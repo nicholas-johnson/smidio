@@ -4,12 +4,12 @@ import CoreGraphics
 import CoreVideo
 import Foundation
 
-enum SolidMovie {
+public enum SolidMovie {
     /// AVAssetWriter calls have to stay on one queue.
     private static let writerQueue = DispatchQueue(label: "clip-tool.movie-writer")
 
     /// Writes a short solid-color movie. Pass `audio: true` for a silent stereo track of the same length.
-    static func write(
+    public static func write(
         url: URL,
         size: CGSize,
         seconds: Double,

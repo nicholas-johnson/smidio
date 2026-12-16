@@ -3,7 +3,7 @@ import ImageIO
 import UniformTypeIdentifiers
 import XCTest
 
-@testable import ClipToolCore
+import ClipToolCore
 @testable import clip_tool_mcp
 
 final class MCPServerTests: XCTestCase {

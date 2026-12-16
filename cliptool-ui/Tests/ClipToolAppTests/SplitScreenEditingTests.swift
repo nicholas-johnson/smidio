@@ -2,7 +2,7 @@ import CoreGraphics
 import XCTest
 
 @testable import ClipToolApp
-@testable import ClipToolCore
+import ClipToolCore
 
 @MainActor
 final class SplitScreenEditingTests: XCTestCase {

@@ -9,7 +9,14 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Test
+      - name: Test Cliptool
+        working-directory: cliptool
+        run: swift test
+      - name: Test Cliptool UI
+        working-directory: cliptool-ui
+        run: swift test
+      - name: Test CliptoolMCP
+        working-directory: cliptool-mcp
         run: swift test
 
   site:
