@@ -27,6 +27,8 @@ swift run --package-path cliptool clip-tool --help
 | `ClipToolApp` | `cliptool-ui` | Preview, timeline, import, split, detach, export, and connect an assistant. |
 | `clip-tool` | `cliptool` | The same edits from the shell. Every command prints JSON. |
 | `clip-tool-mcp` | `cliptool-mcp` | The same edits as MCP tools. |
+| `explainer-tool` and `explainer-tool-mcp` | [`explainer`](explainer/README.md) | Author, preview and render local HTML graphics as versioned videos. |
+| [`clip-tool-voiceover`](docs/voiceover.md) | `cliptool` | Generate WAV narration with macOS or OpenAI from the CLI or MCP. |
 | `ClipToolCore` | `cliptool` | Project files, the timeline, edits, geometry, composition, export, and screenshots. |
 | `ClipToolSpeech` | `cliptool` | Whisper transcription. The app does not link this library. |
 
@@ -53,7 +55,7 @@ A timeline has four kinds of clip:
 - **Video** clips play in order. The track is magnetic: there are no gaps, and reordering changes when later clips start.
 - **Split** clips are the second pane. Adding one turns split screen on. The lane is packed from `splitStart` (seconds, default 0). Landscape frames sit side by side. Portrait frames are stacked. `splitTransition` is how long the second pane takes to slide in and out (default 0.4 seconds, at most 3). Zero cuts. The slide is skipped when the split already fills the start or the end of the timeline.
 - **Overlay** clips are images or movies. Movies support transparency and start muted. Each one has a start time and a rectangle in 0...1, origin at the top left. Lane 0 sits next to the picture. Higher lanes draw in front. A timeline holds up to eight lanes.
-- **Audio** clips exist only after a video clip's sound is detached. The picture stays put and goes silent. The new audio clip can move and trim on its own.
+- **Audio** clips can be recordings, [generated voiceovers](docs/voiceover.md), or sound detached from a picture. Detaching silences the picture. Each audio clip moves and trims independently.
 
 Presets set the frame. `youtube` is 1920×1080 and letterboxes. `shorts` and `tiktok` are 1080×1920 and crop to fill. Changing the preset snaps every time to the new grid and does not reflow clip order.
 

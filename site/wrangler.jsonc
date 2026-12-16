@@ -1,0 +1,15 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "clip-tool",
+  "compatibility_date": "2026-12-13",
+  "assets": {
+    "directory": "./dist",
+    "html_handling": "auto-trailing-slash",
+    "not_found_handling": "404-page"
+  },
+  "workers_dev": false,
+  "routes": [
+    { "pattern": "clip-tool.com", "custom_domain": true },
+    { "pattern": "www.clip-tool.com", "custom_domain": true }
+  ]
+}

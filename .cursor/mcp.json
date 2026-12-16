@@ -2,7 +2,7 @@
   "mcpServers": {
     "clip-tool": {
       "command": "swift",
-      "args": ["run", "clip-tool-mcp"]
+      "args": ["run", "--package-path", "cliptool-mcp", "clip-tool-mcp"]
     }
   }
 }

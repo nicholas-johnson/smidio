@@ -5,37 +5,23 @@
 <title>The edit is a folder</title>
 
 <section class="hero">
-  <p class="kicker">macOS video editor</p>
-  <h1>The edit is a folder.</h1>
-  <p class="lede">Clip Tool stores a timeline as files. Cut it in the Mac app, drive it from the terminal, or hand the same folder to an agent.</p>
-  <p class="actions">
-    <a class="button" href="/guide">Read the guide</a>
-    <a class="button quiet" href="https://github.com/nicholas-johnson/smidio">View the source</a>
-  </p>
-</section>
-
-<ol class="ways">
-  <li>
-    <span>01</span>
-    <h2>App</h2>
-    <p>Open a project folder, arrange clips on the timeline, and export an mp4.</p>
-  </li>
-  <li>
-    <span>02</span>
-    <h2>Terminal</h2>
-    <p><code>clip-tool</code> creates the folder, trims and orders clips, and renders the timeline.</p>
-  </li>
-  <li>
-    <span>03</span>
-    <h2>Agent</h2>
-    <p>Connect Claude, Grok, ChatGPT, or Cursor. They edit the project through the same tools.</p>
-  </li>
-</ol>
-
-<section class="frame-demo">
   <div>
-    <h2>One timeline, three frames.</h2>
-    <p class="lede">A project picks a preset. YouTube letterboxes. Shorts and TikTok fill a vertical frame. Switch the preset and the same clips reframe.</p>
+    <p class="kicker">Video editor for macOS</p>
+    <h1>Your edit is a folder.</h1>
+    <p class="lede">Arrange clips on a magnetic timeline in the Mac app, script edits from the terminal, or work with an assistant over MCP. Clip Tool keeps every timeline in a JSON file alongside your media.</p>
+    <p class="actions">
+      <a class="button" href="/guide">Read the guide</a>
+      <a class="button quiet" href="#start">Build from source</a>
+    </p>
+  </div>
+  <div class="demo">
+    <div class="stage" aria-hidden="true">
+      {#if preset === "youtube"}
+        <img class="monitor wide" src="/coast.svg" alt="">
+      {:else}
+        <img class="monitor tall" src="/coast.svg" alt="">
+      {/if}
+    </div>
     <div class="choices" role="group" aria-label="Frame preset">
       {#if preset === "youtube"}
         <button aria-pressed="true" onclick={() => preset = "youtube"}>YouTube</button>
@@ -53,26 +39,44 @@
         <button aria-pressed="false" onclick={() => preset = "tiktok"}>TikTok</button>
       {/if}
     </div>
-    {#if preset === "youtube"}
-      <p class="spec"><strong>1920×1080</strong> · landscape · letterbox · 30 fps</p>
-    {:else if preset === "shorts"}
-      <p class="spec"><strong>1080×1920</strong> · portrait · fill the frame · 30 fps</p>
-    {:else}
-      <p class="spec"><strong>1080×1920</strong> · portrait · fill the frame · 30 fps</p>
-    {/if}
-  </div>
-  <div class="stage" aria-hidden="true">
-    {#if preset === "youtube"}
-      <div class="monitor wide"><span>16:9</span></div>
-    {:else}
-      <div class="monitor tall"><span>9:16</span></div>
-    {/if}
+    <div class="spec" aria-live="polite">
+      {#if preset === "youtube"}
+        YouTube · 1920×1080 · fit · 30 fps
+      {:else if preset === "shorts"}
+        Shorts · 1080×1920 · crop · 30 fps
+      {:else}
+        TikTok · 1080×1920 · crop · 30 fps
+      {/if}
+    </div>
   </div>
 </section>
 
-<section class="start">
-  <h2>Build from the source</h2>
+<section class="tools" id="tools">
+  <h2>Tools for your cut</h2>
+  <ul class="ways">
+    <li>
+      <h3>Voiceovers</h3>
+      <p>Read a script with a local Mac voice or an OpenAI voice. Listen to the WAV file before placing it on the audio track.</p>
+      <a href="/guide#voiceovers">Generate a voiceover →</a>
+    </li>
+    <li>
+      <h3>Explainers</h3>
+      <p>Turn HTML, CSS and JavaScript into a silent movie. Preview individual frames and keep each version alongside its source.</p>
+      <a href="/guide#explainers">Render an explainer →</a>
+    </li>
+    <li>
+      <h3>Animated captions</h3>
+      <p>Style timed words with CSS. Preview a few seconds, then layer the transparent captions over your footage.</p>
+      <a href="/guide#captions">Add captions →</a>
+    </li>
+  </ul>
+</section>
+
+<section class="start" id="start">
+  <img class="start-frog" src="/frog.png" alt="">
+  <h2>Run Clip Tool on your Mac</h2>
+  <p>With macOS 15 or later and Swift 6, run these commands to open the app.</p>
   <pre><code>git clone https://github.com/nicholas-johnson/smidio
-cd clip-tool
-swift run clip-tool project create demo --preset youtube</code></pre>
+cd smidio
+swift run --package-path cliptool-ui ClipToolApp</code></pre>
 </section>

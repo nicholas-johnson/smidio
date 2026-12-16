@@ -1,7 +1,7 @@
 name: Pages
 
-# Builds the Perk site and deploys dist/ to GitHub Pages.
-# The site is served at https://nicholas-johnson.github.io/smidio/
+# Builds the Perk site, publishes GitHub Pages, and deploys https://clip-tool.com.
+# GitHub Pages stays at https://nicholas-johnson.github.io/smidio/
 
 on:
   push:
@@ -31,6 +31,28 @@ jobs:
       - uses: actions/upload-pages-artifact@v3
         with:
           path: site/dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: site-dist
+          path: site/dist
+          if-no-files-found: error
+
+  cloudflare:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: site-dist
+          path: site/dist
+      - name: Deploy clip-tool.com
+        uses: cloudflare/wrangler-action@v4
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: "406b9cb374f54978b427fa970231fe2b"
+          workingDirectory: site
 
   deploy:
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'

@@ -2,19 +2,34 @@ use std::path::PathBuf;
 
 #[tokio::main]
 async fn main() {
+    // perk.toml as it was at build time, with PERK_* overrides.
+    // `[build] base` rewrites root paths in the files `build` writes.
+    // `serve` still emits them from the site root.
+    let config = perk::config!().unwrap_or_else(|e| {
+        eprintln!("{e}");
+        std::process::exit(2);
+    });
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
+        // `perk build [dir]`: write the prerendered pages and assets.
         Some("build") => {
-            let out = PathBuf::from(args.get(1).map_or("dist", String::as_str));
-            let app = app();
+            let out = args.get(1).map_or_else(|| config.build.dist.clone(), PathBuf::from);
+            let app = clip_tool_site::app().configure(&config);
             let report = app.build(&out).await.expect("build failed");
-            println!("wrote {} files to {}", report.files.len(), out.display());
+            println!("{:<12} {:<8} {:>10} {:>10}", "route", "mode", "JS bytes", "CSS bytes");
+            for r in app.routes() {
+                let mode = if r.prerender { "static" } else { "request" };
+                println!("{:<12} {:<8} {:>10} {:>10}", r.path, mode, r.js_bytes, r.css_bytes);
+            }
+            println!("\nwrote {} files to {}", report.files.len(), out.display());
         }
+        // `perk serve [addr]`, and what `perk dev` runs.
         Some("serve") | None => {
-            let addr = args.get(1).map_or("127.0.0.1:3000", String::as_str);
-            let router = app().into_router().await.expect("prerender failed");
-            let listener = tokio::net::TcpListener::bind(addr).await.expect("could not bind");
-            println!("listening on http://{addr}");
+            let addr = args.get(1).unwrap_or(&config.server.addr);
+            let listener = perk::dev::listener(addr).await.expect("bind");
+            let local = listener.local_addr().expect("local address");
+            let router = clip_tool_site::app().configure(&config).into_router().await.expect("prerender failed");
+            println!("listening on http://{local}");
             axum::serve(listener, router).await.unwrap();
         }
         Some(other) => {
@@ -22,14 +37,4 @@ async fn main() {
             std::process::exit(2);
         }
     }
-}
-
-/// `perk.toml` supplies `[build] base`, which `App::build` uses to rewrite
-/// root paths. `serve` still emits them from the site root.
-fn app() -> perk::App<clip_tool_site::AppState> {
-    let config = perk::config!().unwrap_or_else(|e| {
-        eprintln!("{e}");
-        std::process::exit(2);
-    });
-    clip_tool_site::app().configure(&config)
 }

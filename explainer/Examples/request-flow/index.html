@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <title>Request flow</title>
+  <style>
+    body { margin:0; font-family:Helvetica Neue,sans-serif; color:#f4f7ff; background:#101a32 }
+    main { position:absolute; inset:0; display:grid; align-content:center; justify-items:center }
+    h1 { font-size:6vmin; letter-spacing:-.04em; margin:0 0 9vmin }
+    section { display:flex; align-items:center; font-size:3vmin; font-weight:600 }
+    article { background:#202e4d; padding:3vmin 4vmin; border:thin solid #52617e; border-radius:2vmin }
+    span { width:18vmin; height:.45vmin; background:#405171; position:relative }
+    i { display:block; width:2vmin; height:2vmin; background:#64f5cb; border-radius:50%;
+        position:absolute; top:50%; transform:translate(-50%,-50%); box-shadow:0 0 2vmin #64f5cb }
+    p { color:#64f5cb; font:500 2.5vmin Menlo,monospace; margin:6vmin 0 0 }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>How a page loads</h1>
+    <section><article>Browser</article><span><i></i></span><article>Server</article></section>
+    <p></p>
+  </main>
+  <script>
+    const packet = document.querySelector('i')
+    const caption = document.querySelector('p')
+    window.render = ({ progress }) => {
+      const outgoing = progress < 0.5
+      const t = Math.min(1, Math.min(progress, 1-progress) * 2.5)
+      packet.style.left = (100 * t*t*(3-2*t)) + '%'
+      caption.textContent = outgoing ? 'GET /index.html →' : '← 200 OK · HTML'
+    }
+  </script>
+</body>
+</html>

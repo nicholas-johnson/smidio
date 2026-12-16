@@ -85,9 +85,15 @@ struct WelcomeView: View {
 
     var body: some View {
         VStack(spacing: 18) {
+            Image("AppIcon", bundle: .module)
+                .resizable()
+                .scaledToFit()
+                .frame(width: 176, height: 132)
+                .scaleEffect(4.0 / 3.0)
+                .accessibilityHidden(true)
             Text("Clip Tool")
                 .font(.system(size: 42, weight: .semibold))
-            Text("Create or open a project to get started. Projects are folders containing clips. Attach Clip Tool to your agent for fully agentic video editing.")
+            Text("Create a project or open an existing folder. You can edit here or connect an assistant to work on the same timeline.")
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 460)

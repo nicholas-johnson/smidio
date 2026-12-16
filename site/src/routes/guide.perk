@@ -9,18 +9,48 @@
   <pre class="tree"><code>demo/
   project.json      which timeline is active
   timelines/        one JSON file per timeline
-  media/            imported video and stills
-  exports/          rendered mp4 files</code></pre>
-  <p>Create one with a preset. The folder name becomes the first timeline's name.</p>
-  <pre><code>swift run clip-tool project create demo --preset youtube</code></pre>
-  <p><code>import</code> copies a file into <code>media/</code>. It does not place the clip. <code>clips add</code> does that.</p>
-  <pre><code>swift run clip-tool import --project demo take.mp4
-swift run clip-tool clips add --project demo --track video --media media/take.mp4</code></pre>
+  media/            footage, audio and rendered movies
+  exports/          rendered MP4 files
+  screenshots/      preview frames</code></pre>
+  <p>Run these commands from the repository root on macOS 15 or later with Swift 6. Start by choosing a preset. The folder name becomes the first timeline's name.</p>
+  <pre><code>swift run --package-path cliptool clip-tool project create demo --preset youtube</code></pre>
+  <p>Replace <code>take.mp4</code> with your video filename in both commands. <code>import</code> copies a file into <code>media/</code>. It does not place the clip. <code>clips add</code> does that.</p>
+  <pre><code>swift run --package-path cliptool clip-tool import --project demo take.mp4
+swift run --package-path cliptool clip-tool clips add --project demo --track video --media media/take.mp4</code></pre>
 
   <h2 id="timeline">The timeline</h2>
-  <p>Three tracks. <strong>Video</strong> plays in order, with no gaps. <strong>Split</strong> is the second pane, and adding a clip there turns split screen on. <strong>Overlay</strong> holds still images, placed by time and by a rectangle from the top left, in values from 0 to 1.</p>
+  <ul>
+    <li><strong>Video</strong> clips play back to back. Reorder a clip and the others close the gap.</li>
+    <li><strong>Split</strong> adds a second pane. Use <code>layout split --start 2 --transition 0.4</code> to slide it in two seconds into the cut.</li>
+    <li><strong>Overlay</strong> supports images and movies with transparency. Movies start muted. Stack up to eight lanes, with lane 0 closest to the picture.</li>
+    <li><strong>Audio</strong> holds recordings, voiceovers and sound detached from video. Select a clip in the app and press <kbd>D</kbd> to move or trim its sound separately.</li>
+  </ul>
   <p>Landscape split screen is side by side. Portrait split screen is stacked. <code>clip-tool layout single</code> or <code>clip-tool layout split</code> switches it.</p>
   <p>A project can hold more than one timeline. <code>timelines add</code>, <code>timelines use</code>, and <code>timelines remove</code> manage them. The last timeline stays.</p>
+
+  <h2 id="voiceovers">Voiceovers</h2>
+  <p>Run <code>clip-tool-voiceover</code> from the repository root to try the default macOS voice. For a longer script, replace <code>--text "Welcome to the workshop."</code> with <code>--file script.txt</code>.</p>
+  <pre><code>swift run --package-path cliptool clip-tool-voiceover voices
+swift run --package-path cliptool clip-tool-voiceover generate --project demo --text "Welcome to the workshop."</code></pre>
+  <p>Each take gets its own WAV file. Check the <code>media</code> path in the result and use it in both commands below. The first command plays the take. The second places it two seconds into the cut.</p>
+  <pre><code>afplay demo/media/voiceover.wav
+swift run --package-path cliptool clip-tool clips add --project demo --track audio --media media/voiceover.wav --start 2</code></pre>
+  <p>Local voices work offline. The optional <a href="https://github.com/nicholas-johnson/smidio/blob/main/docs/voiceover.md#openai">OpenAI provider</a> requires an API key, sends your script and delivery instructions to OpenAI and may incur charges.</p>
+
+  <h2 id="explainers">HTML explainers</h2>
+  <p>Try the five-second request flow example in a logged-in Mac desktop session. The first command copies the HTML scene into <code>demo/explainers/flow/draft/</code>. Preview three frames as PNGs and edit the draft before rendering.</p>
+  <pre><code>swift run --package-path explainer explainer-tool create --project demo --name flow --source "$PWD/explainer/Examples/request-flow"
+swift run --package-path explainer explainer-tool preview --project demo --name flow --times 0,1,2.5 --output demo/screenshots
+swift run --package-path explainer explainer-tool render --project demo --name flow</code></pre>
+  <p>Each render saves a copy of the source and a silent movie. Append the first version to the video track with the command below. For later versions, use the new <code>media</code> path from the render result.</p>
+  <pre><code>swift run --package-path cliptool clip-tool clips add --project demo --track video --media media/flow-v1.mov</code></pre>
+  <p>For a graphic that sits over footage, <a href="https://github.com/nicholas-johnson/smidio/tree/main/explainer#author-a-scene">author a transparent scene</a> and add its movie with <code>--track overlay --start 0</code>.</p>
+
+  <h2 id="captions">Animated captions</h2>
+  <p>Choose a take with speech for this example. The separate <code>clip-captions-tool</code> uses timed words and CSS to render a transparent movie. Preview the first few seconds before rendering the full cut.</p>
+  <pre><code>swift run --package-path cliptool clip-captions-tool preview --project demo
+swift run --package-path cliptool clip-captions-tool render --project demo</code></pre>
+  <p>Add the returned media path as an overlay at time zero. Check that <code>clip-captions-tool status --project demo</code> reports a current, placed movie before exporting. To change the styling, edit <code>captions/styles/default.css</code> in the project, then render and replace the overlay.</p>
 
   <h2 id="presets">Presets</h2>
   <p>Each timeline has one preset. Export uses it unless you pass another for that render.</p>
@@ -30,23 +60,29 @@ swift run clip-tool clips add --project demo --track video --media media/take.mp
     <li><strong>tiktok</strong> — 1080×1920, the picture fills the frame.</li>
   </ul>
   <p>All three are 30 fps. A render lands in <code>exports/</code>, named for the preset, unless you pass <code>--out</code>.</p>
-  <pre><code>swift run clip-tool export --project demo
-swift run clip-tool export --project demo --preset shorts --out demo/exports/vertical.mp4</code></pre>
+  <pre><code>swift run --package-path cliptool clip-tool export --project demo
+swift run --package-path cliptool clip-tool export --project demo --preset shorts --out demo/exports/vertical.mp4</code></pre>
 
   <h2 id="commands">Commands</h2>
   <p>Pass <code>--project</code> when the shell is not already in the project folder.</p>
   <ul>
     <li><code>project create</code>, <code>project info</code></li>
     <li><code>import</code> a video or image into <code>media/</code></li>
-    <li><code>clips</code> to list, add, trim, reorder, shift, place, split, or remove</li>
+    <li><code>clips</code> to list, add, trim, reorder, shift, place, split, detach audio, or remove</li>
     <li><code>timelines</code> to list, add, switch, or remove</li>
     <li><code>layout single</code> or <code>layout split</code></li>
+    <li><code>overlays</code> to add or remove empty lanes</li>
+    <li><code>transcript</code> to get timed words and phrases</li>
+    <li><code>screenshots</code> to save JPEG previews of the cut</li>
     <li><code>export</code> to render the active timeline</li>
   </ul>
   <p>Trim points and overlay times are in seconds. <code>clips reorder</code> moves a video clip to a new index. <code>clips place</code> sets an overlay's rectangle.</p>
 
   <h2 id="agents">Agents</h2>
-  <p>The Mac app connects an assistant to <code>clip-tool-mcp</code>, which edits the open project. From the welcome window, connect Claude, Grok, ChatGPT, or Cursor. The app builds the server from this repository and writes that client's config, leaving its other settings in place.</p>
-  <pre><code>swift run ClipToolApp</code></pre>
-  <p>The same edits exist as tools: create a project, import media, change clips, switch timelines, set the layout, and export. The agent is working on the folder, so the app shows the result.</p>
+  <p>The Mac app, in the Cliptool UI package, connects an assistant to <code>clip-tool-mcp</code> from the CliptoolMCP package. From the welcome window, connect Claude, Grok, ChatGPT, or Cursor. The app builds that package and writes the client's config, leaving its other settings in place.</p>
+  <pre><code>swift run --package-path cliptool-ui ClipToolApp</code></pre>
+  <p>Use the editing server to create a project, import media, change clips, switch timelines, set the layout, and export. The agent is working on the folder, so the app shows the result.</p>
+  <p>Voiceovers and explainers have separate MCP servers. Register these commands individually in your client with absolute package paths. Use <code>voiceover_generate</code> or <code>explainer_render</code>, then pass the returned media path to <code>clips_add</code> on the editing server.</p>
+  <pre><code>swift run --package-path cliptool clip-tool-voiceover mcp
+swift run --package-path explainer explainer-tool-mcp</code></pre>
 </article>

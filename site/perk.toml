@@ -1,6 +1,5 @@
-# Static export. `cargo run -- build` writes dist/ for GitHub Pages.
-# An empty base writes relative URLs, so the same files work at / and at
-# https://nicholas-johnson.github.io/smidio/
+# Static export. `cargo run -- build` writes dist/ for clip-tool.com.
+# An empty base writes relative URLs, so the same files work at the domain root.
 
 [build]
 output = "static"
