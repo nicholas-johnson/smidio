@@ -530,6 +530,7 @@ struct PreviewPane: View {
                     } else {
                         OverlayPicture(
                             still: still,
+                            composited: model.stills.isEmpty,
                             box: box,
                             selected: model.selectedID == still.id,
                             onSelect: { model.selectedID = still.id },
@@ -589,7 +590,14 @@ struct PreviewPane: View {
     }
 
     private var visible: [StillPlacement] {
-        model.stills.filter { $0.contains(model.currentTime) }
+        if let project = model.project, project.timeline.overlay.contains(where: { $0.isMovie }) {
+            // AVFoundation already drew these layers. Only add interactive handles.
+            return project.timeline.overlay.sorted { $0.lane < $1.lane }.map {
+                StillPlacement(id: $0.id, url: project.root.appendingPathComponent($0.media),
+                    start: $0.start, duration: $0.duration, rect: $0.rect, role: .overlay, lane: $0.lane)
+            }.filter { $0.contains(model.currentTime) }
+        }
+        return model.stills.filter { $0.contains(model.currentTime) }
     }
 
     @ViewBuilder
@@ -606,6 +614,7 @@ struct PreviewPane: View {
 
 struct OverlayPicture: View {
     var still: StillPlacement
+    var composited: Bool
     var box: CGSize
     var selected: Bool
     var onSelect: () -> Void
@@ -641,7 +650,9 @@ struct OverlayPicture: View {
 
     @ViewBuilder
     private var picture: some View {
-        if let image = NSImage(contentsOf: still.url) {
+        if composited {
+            Color.clear.contentShape(Rectangle())
+        } else if let image = NSImage(contentsOf: still.url) {
             Image(nsImage: image)
                 .resizable()
                 .interpolation(.high)

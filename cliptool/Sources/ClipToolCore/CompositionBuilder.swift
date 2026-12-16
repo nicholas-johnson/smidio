@@ -1,4 +1,5 @@
 import AVFoundation
+import CryptoKit
 import CoreGraphics
 import Foundation
 
@@ -138,6 +139,43 @@ public enum CompositionBuilder {
             )
         }
 
+        // When layers mix, draw them all in the same AV composition, in lane order.
+        if timeline.overlay.contains(where: { $0.isMovie }) {
+            for item in stills {
+                let clip = timeline.overlay.first { $0.id == item.id }
+                let movie = clip?.isMovie == true
+                let url = movie ? item.url : try await stillMovie(item.url)
+                let source = try await loadVideo(url)
+                guard let track = composition.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid)
+                else { throw ClipToolError.io("Cannot allocate overlay track") }
+                let start = Timebase.frames(item.start, fps: fps)
+                let length = Timebase.frames(item.duration, fps: fps)
+                let at = cm(start, fps: fps)
+                let duration = cm(length, fps: fps)
+                let range = try await source.videoTrack.load(.timeRange)
+                let requested = CMTimeRange(start: cm(Timebase.frames(clip?.sourceIn ?? 0, fps: fps), fps: fps), duration: duration)
+                let part = movie ? requested.intersection(range) : range
+                guard part.isValid, part.duration.seconds > 0,
+                      !movie || part.duration.seconds + 1 / Double(fps) >= duration.seconds
+                else { throw ClipToolError.io("Overlay exceeds movie duration: " + item.id) }
+                try track.insertTimeRange(part, of: source.videoTrack, at: at)
+                if part.duration != duration {
+                    track.scaleTimeRange(CMTimeRange(start: at, duration: part.duration), toDuration: duration)
+                }
+                if let clip, !clip.sound.muted, clip.sound.gain > 0.0001, let audio = source.audioTrack,
+                   let dest = composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) {
+                    let sound = try await audio.load(.timeRange).intersection(requested)
+                    if sound.isValid, sound.duration.seconds > 0 {
+                        try dest.insertTimeRange(sound, of: audio, at: at + (sound.start - requested.start))
+                        gains.append(GainPoint(track: dest, frame: start, gain: Float(clip.sound.gain)))
+                    }
+                }
+                slices.insert(Slice(start: start, length: length, track: track, naturalSize: source.naturalSize,
+                    preferred: source.preferredTransform, fit: .fit, pane: nil, placement: item), at: 0)
+            }
+            stills.removeAll()
+        }
+
         try await insertDetachedAudio(
             timeline: timeline,
             composition: composition,
@@ -176,6 +214,7 @@ public enum CompositionBuilder {
         var fit: Fit
         /// The pane the slice is drawn in, which moves while the split slides. Nil fills the frame.
         var pane: Pane?
+        var placement: StillPlacement? = nil
     }
 
     private struct LoadedVideo {
@@ -663,8 +702,34 @@ public enum CompositionBuilder {
         var isCropped: Bool
     }
 
-    private static func pose(_ slice: Slice, progress: Double, timeline: Timeline) -> Pose {
+    // One cached frame lets a still participate in the same layer stack as movies.
+    private static func stillMovie(_ url: URL) async throws -> URL {
+        let key = SHA256.hash(data: try Data(contentsOf: url)).map { String(format: "%02x", $0) }.joined()
+        let cache = FileManager.default.temporaryDirectory.appendingPathComponent("clip-still-" + key + ".mov")
+        if FileManager.default.fileExists(atPath: cache.path) { return cache }
+        guard let image = ImageFiles.cgImage(url) else { throw ClipToolError.unsupportedMedia(url.path) }
+        let temp = cache.deletingLastPathComponent().appendingPathComponent(UUID().uuidString + ".mov")
+        defer { try? FileManager.default.removeItem(at: temp) }
+        let size = CGSize(width: max(16, image.width + image.width % 2), height: max(16, image.height + image.height % 2))
+        try await AlphaMovie.write(to: temp, size: size, fps: 30, count: 1) { _ in image }
+        do { try FileManager.default.moveItem(at: temp, to: cache) }
+        catch { if !FileManager.default.fileExists(atPath: cache.path) { throw error } }
+        return cache
+    }
+
+    private static func pose(_ slice: Slice, frame: Int, progress: Double, timeline: Timeline) -> Pose {
         let canvas = timeline.preset.pixelSize
+        if let item = slice.placement {
+            let rect = item.rect(at: Timebase.seconds(frame, fps: timeline.preset.fps))
+            let box = Geometry.pixelRect(rect, in: canvas, flipped: true)
+            let source = CGRect(origin: .zero, size: slice.naturalSize)
+            let oriented = source.applying(slice.preferred)
+            let transform = slice.preferred
+                .concatenating(CGAffineTransform(translationX: -oriented.minX, y: -oriented.minY))
+                .concatenating(CGAffineTransform(scaleX: box.width / oriented.width, y: box.height / oriented.height))
+                .concatenating(CGAffineTransform(translationX: box.minX, y: box.minY))
+            return Pose(transform: transform, crop: source, isCropped: false)
+        }
         // Video composition instructions use a top-left origin. Still layers do not.
         let viewport = slice.pane.map { pane in
             Geometry.pixelRect(timeline.paneRect(pane, progress: progress), in: canvas, flipped: true)
@@ -729,8 +794,8 @@ public enum CompositionBuilder {
             let moving = transitions.contains { $0.lowerBound <= start && end <= $0.upperBound }
             instruction.layerInstructions = active.map { slice in
                 let layer = AVMutableVideoCompositionLayerInstruction(assetTrack: slice.track)
-                let poses = ((moving && slice.pane != nil) ? Array(start...end) : [start]).map { frame in
-                    pose(slice, progress: window?.progress(atFrame: Double(frame)) ?? 0, timeline: timeline)
+                let poses = ((moving && (slice.pane != nil || slice.placement?.role == .base)) ? Array(start...end) : [start]).map { frame in
+                    pose(slice, frame: frame, progress: window?.progress(atFrame: Double(frame)) ?? 0, timeline: timeline)
                 }
                 guard poses.count > 1 else {
                     layer.setTransform(poses[0].transform, at: cm(start, fps: fps))

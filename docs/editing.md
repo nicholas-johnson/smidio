@@ -58,11 +58,11 @@ Clips are an ordered list. Each clip's timeline start is the sum of the lengths 
 
 ### Overlay
 
-Overlays are images with their own start, duration, lane, and rectangle. They can overlap in time when they sit on different lanes. On one lane, a new clip whose time overlaps an existing clip is placed on a free lane. When every lane overlaps, a lane is added, up to 8. Pass `--lane` (MCP `lane`, or `index` when `lane` is omitted) to choose one. A lane past the current count is created, still capped at 8.
+Overlays are images or movies with their own start, duration, lane, and rectangle. They can overlap in time when they sit on different lanes. On one lane, a new clip whose time overlaps an existing clip is placed on a free lane. When every lane overlaps, a lane is added, up to 8. Pass `--lane` (MCP `lane`, or `index` when `lane` is omitted) to choose one. A lane past the current count is created, still capped at 8.
 
 The default rectangle keeps the image aspect and sits in the top right, about 28% of the frame wide, with a small margin. Each lane above 0 steps that box down, then left if it would leave the frame.
 
-`clips place` sets `x`, `y`, `width`, and `height` in 0...1, top left. The box is clamped inside the frame. `clips shift` sets `start`, and can set `duration` and `lane`. `clips trim` on an overlay requires `--duration`.
+`clips place` sets `x`, `y`, `width`, and `height` in 0...1, top left. The box is clamped inside the frame. `clips shift` sets `start`, and can set `duration` and `lane`. Image overlays require `--duration` for trimming. Movie overlays also accept `--in` and `--out`. Movies fill the overlay rectangle and start muted. Use `clips sound o1 --unmute` to include audio. Movie overlay audio moves with the picture.
 
 `overlays add` appends an empty lane. `overlays remove` deletes an empty lane and shifts higher lanes down. The last lane stays. A lane that still holds clips has to be cleared first.
 

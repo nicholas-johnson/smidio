@@ -367,6 +367,16 @@ struct TimelineView: View {
         if span.track == .overlay {
             switch edge {
             case .leading:
+                if let movie = model.project?.timeline.overlay.first(where: { $0.id == span.id && $0.isMovie }) {
+                    let delta = max(seconds, -min(movie.sourceIn, span.start))
+                    Task {
+                        await model.perform([
+                            .trim(id: span.id, sourceIn: movie.sourceIn + delta, sourceOut: nil, duration: nil),
+                            .shift(id: span.id, start: span.start + delta, duration: nil, lane: nil)
+                        ], name: "Trim")
+                    }
+                    return
+                }
                 let length = span.end - span.start
                 Task {
                     await model.perform(

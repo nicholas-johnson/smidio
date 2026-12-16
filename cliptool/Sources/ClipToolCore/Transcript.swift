@@ -202,6 +202,12 @@ public enum Transcripts {
             if let clip = timeline.audio.first(where: { $0.id == clipID }) {
                 return [TranscriptTarget(media: clip.media, clipID: clipID, sourceOnly: false)]
             }
+            if timeline.overlay.contains(where: { $0.id == clipID && $0.isMovie }) {
+                guard let clip = soundClips(timeline).first(where: { $0.id == clipID }) else {
+                    throw ClipToolError.io("The overlay is muted.")
+                }
+                return [TranscriptTarget(media: clip.media, clipID: clipID, sourceOnly: false)]
+            }
             if timeline.overlay.contains(where: { $0.id == clipID }) {
                 throw ClipToolError.io("Clip \(clipID) is an overlay image and has no speech.")
             }
@@ -398,35 +404,41 @@ public enum Transcripts {
         }
     }
 
-    private struct PlacedClip {
-        var id: String
-        var track: Track
-        var media: String
-        var sourceIn: Double
-        var sourceOut: Double
-        var timelineStart: Double
+    public struct PlacedClip: Encodable, Sendable {
+        public var id: String
+        public var track: Track
+        public var media: String
+        public var sourceIn: Double
+        public var sourceOut: Double
+        public var timelineStart: Double
     }
 
     /// Clips that actually play sound. A detached picture stays silent; its audio clip carries the words.
-    private static func soundClips(_ timeline: Timeline) -> [PlacedClip] {
+    public static func soundClips(_ timeline: Timeline) -> [PlacedClip] {
         let spans = Dictionary(uniqueKeysWithValues: timeline.spans().map { ($0.id, $0) })
         var result: [PlacedClip] = []
         for (track, clips) in [(Track.video, timeline.video), (.split, timeline.split)] {
-            for clip in clips where clip.attached {
+            for clip in clips where clip.attached && !clip.sound.muted && clip.sound.gain > 0.0001 && !MediaPaths.isImageExtension(URL(fileURLWithPath: clip.media)) {
                 guard let span = spans[clip.id] else { continue }
+                let limit = max(0, clip.sourceOut - clip.sourceIn - 1 / Double(timeline.preset.fps))
+                let slip = min(limit, max(-limit, Timebase.snap(clip.sound.slip, fps: timeline.preset.fps)))
                 result.append(
                     PlacedClip(
                         id: clip.id,
                         track: track,
                         media: clip.media,
-                        sourceIn: clip.sourceIn,
-                        sourceOut: clip.sourceOut,
-                        timelineStart: span.start
+                        sourceIn: clip.sourceIn + max(0, -slip),
+                        sourceOut: clip.sourceOut - max(0, slip),
+                        timelineStart: span.start + max(0, slip)
                     )
                 )
             }
         }
-        for clip in timeline.audio {
+        for clip in timeline.overlay where clip.isMovie && !clip.sound.muted && clip.sound.gain > 0.0001 {
+            result.append(PlacedClip(id: clip.id, track: .overlay, media: clip.media, sourceIn: clip.sourceIn,
+                sourceOut: clip.sourceIn + clip.duration, timelineStart: clip.start))
+        }
+        for clip in timeline.audio where !clip.sound.muted && clip.sound.gain > 0.0001 {
             guard let span = spans[clip.id] else { continue }
             result.append(
                 PlacedClip(

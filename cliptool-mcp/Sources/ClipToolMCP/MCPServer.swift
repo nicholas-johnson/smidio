@@ -358,7 +358,7 @@ struct MCPServer {
             ),
             tool(
                 "clips_add",
-                "Add a file that already lives in media/. Video files go on the video track. Images can go on either picture track or the overlay. Audio files, and a video's sound, go on the audio track: pass track audio and start. Overlay images get a default rectangle. Omit lane and a free overlay track is used, adding one when the others overlap. The screen is split exactly while the split track has clips: they play back to back from splitStart, which layout_set start moves, and the video track fills the frame before and after.",
+                "Add a file that already lives in media/. Videos can use picture or overlay tracks. Movie overlays support alpha and start muted. Use clips_sound to unmute. Images can go on either picture track or the overlay. Audio files, and a video's sound, go on the audio track: pass track audio and start. Overlay images get a default rectangle. Omit lane and a free overlay track is used, adding one when the others overlap. The screen is split exactly while the split track has clips: they play back to back from splitStart, which layout_set start moves, and the video track fills the frame before and after.",
                 [
                     "project": stringProp("Absolute path of the project folder."),
                     "track": stringProp("video, split, overlay, or audio. audio places a recording on the audio lane."),
@@ -380,7 +380,7 @@ struct MCPServer {
                     "id": stringProp("Clip id."),
                     "in": numberProp("New source in point, in seconds."),
                     "out": numberProp("New source out point, in seconds."),
-                    "duration": numberProp("New length in seconds. Required for overlay clips."),
+                    "duration": numberProp("New length in seconds. Required for image overlays."),
                 ],
                 ["project", "id"]
             ),
@@ -440,7 +440,7 @@ struct MCPServer {
             ),
             tool(
                 "clips_sound",
-                "Mute, set the level, or slip the sound without detaching it. slip is seconds: positive plays the sound later, negative plays it sooner. The picture stays. gain is 0 to 2, and 1 is the recorded level. On a detached or imported audio clip, set muted or gain and move the clip instead of slipping it.",
+                "Mute, set the level, or slip the sound without detaching it. slip is seconds: positive plays the sound later, negative plays it sooner. The picture stays. gain is 0 to 2, and 1 is the recorded level. On movie overlays and detached or imported audio clips, set muted or gain and move the clip instead of slipping it.",
                 [
                     "project": stringProp("Absolute path of the project folder."),
                     "id": stringProp("Picture clip id, or an audio clip id such as a1."),

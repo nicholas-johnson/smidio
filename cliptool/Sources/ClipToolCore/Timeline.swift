@@ -1,6 +1,6 @@
 import Foundation
 
-/// Where a clip lives. `video` and `split` are ordered picture lanes. `overlay` is an image with its own start. `audio` is sound, detached from a picture or imported on its own.
+/// Where a clip lives. `video` and `split` are ordered picture lanes. `overlay` is an image or movie with its own start. `audio` is sound, detached from a picture or imported on its own.
 public enum Track: String, Codable, Sendable, Equatable {
     case video
     case split
@@ -146,7 +146,7 @@ public struct AudioClip: Codable, Equatable, Identifiable, Sendable {
     }
 }
 
-/// An image drawn over the frame. `start` and `duration` are timeline seconds. `x`, `y`, `width`, and `height` are fractions of the frame, origin at the top left.
+/// An image or movie drawn over the frame. `start` and `duration` are timeline seconds. `x`, `y`, `width`, and `height` are fractions of the frame, origin at the top left.
 public struct OverlayClip: Codable, Equatable, Identifiable, Sendable {
     public var id: String
     public var media: String
@@ -158,6 +158,9 @@ public struct OverlayClip: Codable, Equatable, Identifiable, Sendable {
     public var height: Double
     /// 0 is the track next to the video. Higher tracks draw in front.
     public var lane: Int
+    public var sourceIn: Double = 0
+    public var sound = ClipSound(muted: true)
+    public var isMovie: Bool { !MediaPaths.isImageExtension(URL(fileURLWithPath: media)) }
 
     public init(
         id: String,
@@ -182,7 +185,7 @@ public struct OverlayClip: Codable, Equatable, Identifiable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, media, start, duration, x, y, width, height, lane
+        case id, media, start, duration, x, y, width, height, lane, sourceIn, sound
     }
 
     public init(from decoder: Decoder) throws {
@@ -195,6 +198,8 @@ public struct OverlayClip: Codable, Equatable, Identifiable, Sendable {
         y = try container.decode(Double.self, forKey: .y)
         width = try container.decode(Double.self, forKey: .width)
         height = try container.decode(Double.self, forKey: .height)
+        sourceIn = try container.decodeIfPresent(Double.self, forKey: .sourceIn) ?? 0
+        sound = try container.decodeIfPresent(ClipSound.self, forKey: .sound) ?? ClipSound(muted: true)
         lane = try container.decodeIfPresent(Int.self, forKey: .lane) ?? 0
     }
 
@@ -208,6 +213,10 @@ public struct OverlayClip: Codable, Equatable, Identifiable, Sendable {
         try container.encode(y, forKey: .y)
         try container.encode(width, forKey: .width)
         try container.encode(height, forKey: .height)
+        if isMovie {
+            try container.encode(sourceIn, forKey: .sourceIn)
+            try container.encode(sound, forKey: .sound)
+        }
         try container.encode(lane, forKey: .lane)
     }
 

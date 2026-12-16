@@ -35,7 +35,7 @@ public enum Edit: Sendable {
     case addOverlayLane
     /// Remove an empty overlay lane and shift higher lanes down. Lane 0 stays when it is the only one.
     case removeOverlayLane(Int)
-    /// Change a picture or audio source range. For an overlay, `duration` is required and the source points are ignored.
+    /// Change a picture or audio source range. For an image overlay, `duration` is required and the source points are ignored.
     case trim(id: String, sourceIn: Double?, sourceOut: Double?, duration: Double?)
     /// Moves an overlay or detached audio. When `duration` is set, the clip is resized. When `lane` is set, an overlay moves to that track.
     case shift(id: String, start: Double, duration: Double?, lane: Int?)
@@ -116,27 +116,20 @@ public enum TimelineEditor {
                 timeline.audio.append(clip)
                 return ApplyResult(createdIDs: [clip.id])
             case .overlay:
-                if case .audio = kind {
-                    throw ClipToolError.io("\(relative) is sound. Add it on the audio track.")
-                }
-                guard case .image(let width, let height) = kind else {
-                    throw ClipToolError.imagesOnlyOnOverlay(relative)
-                }
-                let clipDuration = try positiveDuration(duration ?? 5, fps: fps)
+                let range = try videoClip(media: relative, kind: kind, sourceIn: sourceIn,
+                    sourceOut: sourceOut, duration: duration, fps: fps, existing: allIDs(timeline))
+                let clipDuration = Timebase.snap(range.sourceOut - range.sourceIn, fps: fps)
                 let clipStart = Timebase.snap(max(0, start ?? 0), fps: fps)
                 let lane = try overlayLane(index, start: clipStart, duration: clipDuration, timeline: timeline)
-                let rect = Geometry.stagger(
-                    Geometry.defaultOverlayRect(
-                        imageWidth: width,
-                        imageHeight: height,
-                        preset: timeline.preset
-                    ),
-                    lane: lane
-                )
+                var rect = NormalizedRect(x: 0, y: 0, width: 1, height: 1)
+                if case .image(let width, let height) = kind {
+                    rect = Geometry.stagger(Geometry.defaultOverlayRect(imageWidth: width,
+                        imageHeight: height, preset: timeline.preset), lane: lane)
+                }
                 if lane >= timeline.overlayLanes {
                     timeline.overlayLanes = lane + 1
                 }
-                let clip = OverlayClip(
+                var clip = OverlayClip(
                     id: nextID(prefix: "o", existing: allIDs(timeline)),
                     media: relative,
                     start: clipStart,
@@ -147,6 +140,7 @@ public enum TimelineEditor {
                     height: rect.height,
                     lane: lane
                 )
+                if clip.isMovie { clip.sourceIn = range.sourceIn }
                 timeline.overlay.append(clip)
                 return ApplyResult(createdIDs: [clip.id])
             }
@@ -191,6 +185,16 @@ public enum TimelineEditor {
                 return ApplyResult()
             }
             if let index = timeline.overlay.firstIndex(where: { $0.id == id }) {
+                let overlay = timeline.overlay[index]
+                if overlay.isMovie {
+                    let kind = try await media.kind(of: overlay.media)
+                    let end = sourceOut ?? (duration == nil ? overlay.sourceIn + overlay.duration : nil)
+                    let range = try videoClip(media: overlay.media, kind: kind, sourceIn: sourceIn ?? overlay.sourceIn,
+                        sourceOut: end, duration: duration, fps: fps, existing: [])
+                    timeline.overlay[index].sourceIn = range.sourceIn
+                    timeline.overlay[index].duration = Timebase.snap(range.sourceOut - range.sourceIn, fps: fps)
+                    return ApplyResult()
+                }
                 guard let duration else {
                     throw ClipToolError.io("Overlay trim needs a duration.")
                 }
@@ -221,10 +225,15 @@ public enum TimelineEditor {
                 }
                 throw ClipToolError.clipNotFound(id)
             }
-            timeline.overlay[index].start = Timebase.snap(max(0, start), fps: fps)
-            if let duration {
+            let overlay = timeline.overlay[index]
+            if let duration, overlay.isMovie {
+                let range = try videoClip(media: overlay.media, kind: try await media.kind(of: overlay.media),
+                    sourceIn: overlay.sourceIn, sourceOut: nil, duration: duration, fps: fps, existing: [])
+                timeline.overlay[index].duration = Timebase.snap(range.sourceOut - range.sourceIn, fps: fps)
+            } else if let duration {
                 timeline.overlay[index].duration = try positiveDuration(duration, fps: fps)
             }
+            timeline.overlay[index].start = Timebase.snap(max(0, start), fps: fps)
             if let targetLane {
                 guard targetLane >= 0, targetLane < timeline.overlayLanes else {
                     throw ClipToolError.io("No overlay track \(targetLane).")
@@ -346,6 +355,12 @@ public enum TimelineEditor {
         case let .setSound(id, muted, gain, slip):
             guard muted != nil || gain != nil || slip != nil else {
                 throw ClipToolError.io("Set muted, gain, or slip.")
+            }
+            if let i = timeline.overlay.firstIndex(where: { $0.id == id && $0.isMovie }) {
+                guard slip == nil else { throw ClipToolError.io("Overlay audio follows the movie.") }
+                if let muted { timeline.overlay[i].sound.muted = muted }
+                if let gain { timeline.overlay[i].sound.gain = clampGain(gain) }
+                return ApplyResult()
             }
             if var clip = foundAudio(id, in: timeline) {
                 if slip != nil {

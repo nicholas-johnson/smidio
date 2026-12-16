@@ -52,7 +52,7 @@ A timeline has four kinds of clip:
 
 - **Video** clips play in order. The track is magnetic: there are no gaps, and reordering changes when later clips start.
 - **Split** clips are the second pane. Adding one turns split screen on. The lane is packed from `splitStart` (seconds, default 0). Landscape frames sit side by side. Portrait frames are stacked. `splitTransition` is how long the second pane takes to slide in and out (default 0.4 seconds, at most 3). Zero cuts. The slide is skipped when the split already fills the start or the end of the timeline.
-- **Overlay** clips are images. Each one has a start time and a rectangle in 0...1, origin at the top left. Lane 0 sits next to the picture. Higher lanes draw in front. A timeline holds up to eight lanes.
+- **Overlay** clips are images or movies. Movies support transparency and start muted. Each one has a start time and a rectangle in 0...1, origin at the top left. Lane 0 sits next to the picture. Higher lanes draw in front. A timeline holds up to eight lanes.
 - **Audio** clips exist only after a video clip's sound is detached. The picture stays put and goes silent. The new audio clip can move and trim on its own.
 
 Presets set the frame. `youtube` is 1920×1080 and letterboxes. `shorts` and `tiktok` are 1080×1920 and crop to fill. Changing the preset snaps every time to the new grid and does not reflow clip order.
@@ -67,6 +67,10 @@ A successful command prints JSON with `"ok": true`, the active timeline, every t
 
 The full command and tool list is in [Commands](docs/commands.md).
 
+## Animated captions
+
+[The caption tool](docs/captions.md) generates a transparent movie from timed words and project CSS. Preview frames or short ranges and render explicitly with `clip-captions-tool`. Place the result as a regular movie overlay.
+
 ## Speech and pictures
 
 `transcript` runs Whisper on the clips that play sound. Each word has timeline `start` and `end` (seconds you can pass to split or shift), source `in` and `out` (seconds you can pass to trim or add), and `timecode` as `HH:MM:SS:FF`. Word edges are pulled onto nearby speech onsets, to about 10 milliseconds. The first call downloads the model. The default model is `base`.
@@ -77,7 +81,7 @@ The full command and tool list is in [Commands](docs/commands.md).
 
 `ClipToolApp` opens or creates a project, previews it, and writes the same files the commands do.
 
-- Import copies files into `media/` and places them. Video goes on the video track, or the split pane when that pane is the destination. An image becomes a five-second picture clip when that lane is empty, and an overlay otherwise.
+- Import copies files into `media/` and places them. Video goes on the selected picture or overlay lane. An image becomes a five-second picture clip when that lane is empty, and an overlay otherwise.
 - Split (`S`) cuts the clip under the playhead. Detach Audio (`D`) pulls the selected clip's sound onto the audio lane. Delete removes the selection.
 - Space plays and pauses. The preset control switches YouTube, Shorts, and TikTok for the active timeline.
 - Export renders `exports/<preset>.mp4` and reveals it in Finder.

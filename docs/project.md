@@ -102,7 +102,7 @@ An image on a picture track is a still. Its `in` and `out` are a duration on the
 
 ### Overlay clips
 
-`x`, `y`, `width`, and `height` are fractions of the frame, from 0 to 1. The origin is the top left. The rectangle is kept inside the frame, and each side is at least 0.02. `start` and `duration` are timeline seconds. `lane` is the overlay track. Video files are rejected on this track.
+`x`, `y`, `width`, and `height` are fractions of the frame, from 0 to 1. The origin is the top left. The rectangle is kept inside the frame, and each side is at least 0.02. `start` and `duration` are timeline seconds. `lane` is the overlay track. Movies also store `sourceIn` in source seconds and `sound` with mute and gain settings. The defaults are zero source offset and muted playback. Images keep the original layout.
 
 ## Command JSON
 

@@ -8,7 +8,6 @@ public enum ClipToolError: Error, Equatable, CustomStringConvertible {
     case mediaNotFound(String)
     case mediaOutsideProject(String)
     case unsupportedMedia(String)
-    case imagesOnlyOnOverlay(String)
     case notVideoTrackClip(String)
     case notOverlayClip(String)
     case noAudio(String)
@@ -33,8 +32,6 @@ public enum ClipToolError: Error, Equatable, CustomStringConvertible {
             "Media path \(path) must stay inside the project."
         case .unsupportedMedia(let path):
             "Could not read video from \(path)."
-        case .imagesOnlyOnOverlay(let path):
-            "Overlay clips only accept images. \(path) is a video."
         case .notVideoTrackClip(let id):
             "Clip \(id) is not on the video track."
         case .notOverlayClip(let id):

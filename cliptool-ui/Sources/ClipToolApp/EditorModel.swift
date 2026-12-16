@@ -116,13 +116,13 @@ final class EditorModel {
                     )
                 case .video:
                     edit = .add(
-                        track: lane,
+                        track: destinationTrack == .overlay ? .overlay : lane,
                         media: media,
                         sourceIn: nil,
                         sourceOut: nil,
                         duration: nil,
-                        index: nil,
-                        start: nil
+                        index: destinationTrack == .overlay ? overlayLane : nil,
+                        start: destinationTrack == .overlay ? currentTime : nil
                     )
                 case .image:
                     let laneEmpty = lane == .split ? current.timeline.split.isEmpty : current.timeline.video.isEmpty
@@ -247,6 +247,9 @@ final class EditorModel {
         if let clip = timeline.video.first(where: { $0.id == id }) ?? timeline.split.first(where: { $0.id == id }) {
             guard clip.attached, !MediaPaths.isImageExtension(URL(fileURLWithPath: clip.media)) else { return nil }
             return SoundSelection(id: clip.id, muted: clip.sound.muted, gain: clip.sound.gain, slip: clip.sound.slip)
+        }
+        if let clip = timeline.overlay.first(where: { $0.id == id && $0.isMovie }) {
+            return SoundSelection(id: clip.id, muted: clip.sound.muted, gain: clip.sound.gain, slip: nil)
         }
         if let clip = timeline.audio.first(where: { $0.id == id }) {
             return SoundSelection(id: clip.id, muted: clip.sound.muted, gain: clip.sound.gain, slip: nil)

@@ -5,6 +5,7 @@ let package = Package(
     name: "ClipTool",
     platforms: [.macOS(.v15)],
     products: [
+        .executable(name: "clip-captions-tool", targets: ["clip-captions-tool"]),
         .library(name: "ClipToolCore", targets: ["ClipToolCore"]),
         .library(name: "ClipToolSpeech", targets: ["ClipToolSpeech"]),
         .executable(name: "clip-tool", targets: ["clip-tool"]),
@@ -14,6 +15,8 @@ let package = Package(
         .package(url: "https://github.com/argmaxinc/argmax-oss-swift.git", from: "1.1.1"),
     ],
     targets: [
+        .executableTarget(name: "clip-captions-tool", dependencies: ["ClipToolCore", "ClipToolSpeech"], path: "Sources/ClipCaptions", swiftSettings: [.swiftLanguageMode(.v5)]),
+        .testTarget(name: "CaptionTests", dependencies: ["clip-captions-tool"], swiftSettings: [.swiftLanguageMode(.v5)]),
         .target(
             name: "ClipToolCore",
             path: "Sources/ClipToolCore",

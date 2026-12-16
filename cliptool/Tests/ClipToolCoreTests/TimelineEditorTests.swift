@@ -92,15 +92,18 @@ final class TimelineEditorTests: XCTestCase {
         XCTAssertEqual(timeline.overlay[0].width, 0.5)
         XCTAssertEqual(timeline.overlay[0].height, 0.5)
 
-        do {
-            _ = try await TimelineEditor.apply(
-                .add(track: .overlay, media: "media/a.mp4", sourceIn: nil, sourceOut: nil, duration: nil, index: nil, start: nil),
-                to: &timeline,
-                media: media
-            )
-            XCTFail("Videos do not belong on the overlay track.")
-        } catch ClipToolError.imagesOnlyOnOverlay {
-        }
+        _ = try await TimelineEditor.apply(
+            .add(track: .overlay, media: "media/a.mp4", sourceIn: nil, sourceOut: nil, duration: nil, index: nil, start: nil),
+            to: &timeline,
+            media: media
+        )
+        XCTAssertTrue(timeline.overlay.last!.sound.muted)
+        let id = timeline.overlay.last!.id
+        _ = try await TimelineEditor.apply(.setSound(id: id, muted: false, gain: nil, slip: nil), to: &timeline, media: media)
+        XCTAssertFalse(timeline.overlay.last!.sound.muted)
+        _ = try await TimelineEditor.apply(.trim(id: id, sourceIn: 0.5, sourceOut: 1.5, duration: nil), to: &timeline, media: media)
+        XCTAssertEqual(timeline.overlay.last?.duration, 1)
+        XCTAssertEqual(try TimelineJSON.decode(TimelineJSON.data(timeline)), timeline)
     }
 
     func testDetachAudioFreesTheSoundFromThePicture() async throws {
@@ -672,6 +675,32 @@ final class ExportTests: XCTestCase {
         XCTAssertLessThan(center.r, 80, report)
         let earlyCorner = sample(early, xFraction: 0.05, yFraction: 0.05)
         XCTAssertLessThan(earlyCorner.r, 80, "The overlay should not be visible yet. \(report)")
+    }
+
+    func testMovieBetweenImageLanes() async throws {
+        let scratch = try makeScratch()
+        defer { try? FileManager.default.removeItem(at: scratch) }
+        var project = try ProjectStore.create(at: scratch.appendingPathComponent("Mixed"), preset: .youtube)
+        let movie = project.root.appendingPathComponent("media/green.mov")
+        try await SolidMovie.write(url: movie, size: CGSize(width: 320, height: 180), seconds: 1,
+            fps: 30, red: 0, green: 1, blue: 0, audio: true)
+        try writePNG(project.root.appendingPathComponent("media/red.png"), red: 1, green: 0, blue: 0)
+        for (i, name) in ["red.png", "green.mov", "red.png"].enumerated() {
+            let result = try await ProjectStore.apply(.add(track: .overlay, media: "media/" + name,
+                sourceIn: nil, sourceOut: nil, duration: 1, index: i, start: 0), to: &project)
+            _ = try await ProjectStore.apply(.place(id: result.createdIDs[0], x: 0, y: 0,
+                width: [1, 0.7, 0.3][i], height: 1), to: &project)
+        }
+        let muted = try await CompositionBuilder.build(project)
+        XCTAssertTrue(muted.composition.tracks.filter { $0.mediaType == .audio }.isEmpty)
+        _ = try await ProjectStore.apply(.setSound(id: "o2", muted: false, gain: nil, slip: nil), to: &project)
+        let build = try await CompositionBuilder.build(project)
+        XCTAssertEqual(build.composition.tracks.filter { $0.mediaType == .audio }.count, 1)
+        let url = try await Exporter.export(project: project)
+        let image = try await frame(AVURLAsset(url: url), at: 10)
+        XCTAssertGreaterThan(sample(image, xFraction: 0.1, yFraction: 0.5).r, 150)
+        XCTAssertGreaterThan(sample(image, xFraction: 0.5, yFraction: 0.5).g, 150)
+        XCTAssertGreaterThan(sample(image, xFraction: 0.9, yFraction: 0.5).r, 150)
     }
 
     func testHigherOverlayLaneStacksInFront() async throws {
